@@ -1,7 +1,7 @@
 # @my-copilot/shared — Source
 
 ## OVERVIEW
-Pure TypeScript types and constants shared by `apps/web` and `apps/server`. Zero runtime code.
+Pure TypeScript types and constants shared by `apps/web` and `apps/server`；仅类型与常量，无运行时逻辑。
 
 ## STRUCTURE
 ```
@@ -9,11 +9,21 @@ src/
 ├── index.ts        # Barrel export — re-exports all modules
 ├── api.ts          # ApiResponse<T> wrapper, ApiStatusCode constants
 ├── session.ts      # Message, Session, AttachmentMeta, MessageRole/Status
+├── attachment.ts   # Asset metadata and multimodal content-part types
 ├── provider.ts     # LLM provider config types
+├── capability.ts   # Model capability types and vision catalog constants
 ├── agent.ts        # Agent definition types
 ├── skill.ts        # Skill manifest types
 ├── tool.ts         # Tool/function-calling types
 ├── mcp.ts          # MCP server connection types
+├── stream-event.ts # LLM streaming events, including reasoning deltas
+├── job.ts          # Background job status and mutation contracts
+├── context.ts      # Context budgets, strategies, token and memory types
+├── debug.ts        # Debug build, environment and store snapshot types
+├── run.ts          # Run lifecycle, LoopGuardConfig/defaults and RunContext
+├── question-card.ts # ask_user question/answer types and limits
+├── plugin.ts       # Plugin manifest, lifecycle, permissions and budget defaults
+├── auth.ts         # Auth role and current-user response types
 └── __tests__/      # Vitest specs — one per source module
 ```
 
