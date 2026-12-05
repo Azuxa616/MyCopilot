@@ -16,7 +16,7 @@
 当前 `apps/server/src/agent-loop/runner.ts`（552 行）通过 LLM 调用与工具执行的 `while` 循环驱动助手。它能工作，但暴露了三类阻碍 `docs/2026-06-20-fullstack-agent-upgrade-design.md`（Phase 2/3）中描述的生成式、长时运行、工具密集型体验的问题：
 
 1. **生命周期隐式。** Run 只是一个 async 函数。其状态（`completed` / `length_limited` / `max_iterations` / `aborted` / `error`）仅在结束时返回一次。前端无法以结构化方式询问"Run 当前在哪一步？"或"是否在等待用户？"没有持久化、可查询的 `Run` 及其状态转换的概念。
-2. **护栏粗放。** 重复调用防护由 `agent-loop/loop-guard.ts:138-178` 的 `createLoopGuard`/`markAttempted` 承担，并在 `runner.ts:141` 创建防护实例；默认配置引用 `DEFAULT_LOOP_GUARD_CONFIG`（`packages/shared/src/run.ts:114`）。还有 `DEFAULT_MAX_ITERATIONS = 10` 步数上限和基于 token 的摘要器（`DEFAULT_SUMMARY_THRESHOLD = 30_000`），但它们是分散的常量，并非一个连贯的防护。参数相似度检测、token 预算路由和用户中断路由都不是一等概念。
+2. **护栏粗放。** 重复调用防护由 `agent-loop/loop-guard.ts:138-180` 的 `createLoopGuard`/`markAttempted` 承担，并在 `runner.ts:141` 创建防护实例；默认配置引用 `DEFAULT_LOOP_GUARD_CONFIG`（`packages/shared/src/run.ts:114`）。还有 `DEFAULT_MAX_ITERATIONS = 10` 步数上限和基于 token 的摘要器（`DEFAULT_SUMMARY_THRESHOLD = 30_000`），但它们是分散的常量，并非一个连贯的防护。参数相似度检测、token 预算路由和用户中断路由都不是一等概念。
 3. **缺少显式推理通道。** 模型越来越多地输出扩展思考。当前这些文本会被拼接进 `delta` SSE 事件，渲染时与助手回答混在一起。前端无法区分"这是我的推理"和"这是我的回答"，而这正是 Frontend Response Renderer 扩展点（A3）和单循环 + 模式提示模型（B6）所需要的。
 
 Agent Loop v2 将 Run 提升为一等实体，配备显式状态机、统一的防护层、路由化的 stop_reason 表和向后兼容的推理通道——同时**扩展**（绝不重新定义）现有的 11 个 SSE 事件（`sse-protocol.ts:2-13`），并保持**与供应商无关**。
@@ -146,7 +146,7 @@ sequenceDiagram
 取消是一个贯穿每一层的单一 `AbortSignal`：
 
 1. **前端** 拥有一个 `AbortController`。`controller.abort()` 在"停止"或导航离开时触发。
-2. **SSE 层** 从 stream registry（`getStreamSignal`）读取信号，并传入 `runAgentLoop({ abortSignal })`（`runner.ts:111-131`、`runner.ts:613-629`）。
+2. **SSE 层** 从 stream registry（`getStreamSignal`）读取信号，并传入 `runAgentLoop({ abortSignal })`（参数定义见 `agent-loop/types.ts:89`，runner 接收见 `runner.ts:111-131`，SSE 实际传入点见 `streaming/lifecycle.ts:181-196`）。
 3. **Runner** 在每次迭代顶部通过 LoopGuard（`agent-loop/loop-guard.ts:153-156`）、LLM 流排空后（`runner.ts:334-339`）以及工具执行后（`runner.ts:526-531`）检查 `abortSignal.aborted`。
 4. **Adapter** 通过 `chatCompletionStream(..., { signal })`（`runner.ts:292-297`）接收信号，并终止进行中的 HTTP 请求。
 5. **工具调用** 在其 `ToolExecutionContext`（`executor.ts:91`）中接收信号，并在 v2 下接收一个派生的子信号以实现按调用取消。
@@ -160,7 +160,7 @@ v1 的防护是三个分散的常量。v2 将它们统一为一个可配置的�
 | v1 常量 | v2 字段 | 默认值 |
 | --- | --- | --- |
 | `DEFAULT_MAX_ITERATIONS`（`agent-loop/summarize.ts:17`） | `maxSteps` | 10 |
-| `MAX_SAME_TOOL_CALLS`（已移除；现由 `agent-loop/loop-guard.ts:138-178` 的 `createLoopGuard`/`markAttempted` 负责，默认配置见 `packages/shared/src/run.ts:114` 的 `DEFAULT_LOOP_GUARD_CONFIG`） | `maxRepeatCalls` | 3 |
+| `MAX_SAME_TOOL_CALLS`（已移除；现由 `agent-loop/loop-guard.ts:138-180` 的 `createLoopGuard`/`markAttempted` 负责，默认配置见 `packages/shared/src/run.ts:114` 的 `DEFAULT_LOOP_GUARD_CONFIG`） | `maxRepeatCalls` | 3 |
 | `DEFAULT_SUMMARY_THRESHOLD`（`agent-loop/summarize.ts:87`） | `tokenBudget` | 30_000 |
 | `MIN_MESSAGES_TO_SUMMARIZE`（`agent-loop/summarize.ts:94`） | `minMessagesToCompress` | 5 |
 | （无） | `maxConcurrentTools` | 4 |
@@ -170,7 +170,7 @@ LoopGuard v2 在每个新步骤前进行评估：
 
 1. **步数上限。** `stepIndex > maxSteps` → `stop_reason = max_steps` → Run `incomplete`。
 2. **重复调用检测。** 重复定义为 `(toolName, argumentsDigest)` 相等 **或** 参数相似度高于 `repeatSimilarityThreshold`。摘要复用现有的稳定序列化参数的 SHA-256（`executor.ts:49`、`executor.ts:263-272`）。当 `count >= maxRepeatCalls` 时，防护注入一条系统消息（当前去重记名见 `agent-loop/loop-guard.ts:168-178`，跳过调用的 tool_result 见 `runner.ts:483-523`）并重置计数器一次；同一 Run 内的第二次违规强制 `max_steps`。
-3. **token 预算耗尽。** 当 `estimateMessagesTokens(history) > tokenBudget` **且** `unsummarized.length >= minMessagesToCompress` 时，防护触发上下文压缩（即现有的 `maybeSummarizeHistory`，`agent-loop/summarize.ts` 的 `maybeSummarizeHistory`）。如果压缩无法将预算压回限内，`stop_reason = max_tokens` → Run `incomplete`。
+3. **token 预算耗尽。** 当 `estimateMessagesTokens(history) > tokenBudget` **且** `unsummarized.length >= minMessagesToCompress` 时，防护触发上下文压缩（即现有的 `maybeSummarizeHistory`，位于 `agent-loop/summarize.ts:121-183`）。如果压缩无法将预算压回限内，`stop_reason = max_tokens` → Run `incomplete`。
 4. **用户中断。** 任意检查点处 `abortSignal.aborted` → `stop_reason = user_interrupt` → Run `cancelled`。
 
 ### 6. stop_reason 路由表

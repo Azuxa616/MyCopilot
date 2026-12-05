@@ -1,7 +1,7 @@
 # @my-copilot/shared — Source
 
 ## OVERVIEW
-Pure TypeScript types and constants shared by `apps/web` and `apps/server`；仅类型与常量，无运行时逻辑。
+Shared TypeScript types, constants, and minimal pure helpers (e.g. `matchVisionCatalog`) used by `apps/web` and `apps/server`; no side effects or third-party imports.
 
 ## STRUCTURE
 ```
@@ -11,7 +11,7 @@ src/
 ├── session.ts      # Message, Session, AttachmentMeta, MessageRole/Status
 ├── attachment.ts   # Asset metadata and multimodal content-part types
 ├── provider.ts     # LLM provider config types
-├── capability.ts   # Model capability types and vision catalog constants
+├── capability.ts   # Model capability types, vision catalog rules, and matchVisionCatalog helper
 ├── agent.ts        # Agent definition types
 ├── skill.ts        # Skill manifest types
 ├── tool.ts         # Tool/function-calling types
@@ -37,7 +37,7 @@ src/
 ## CONVENTIONS
 - **Flat module layout** — one file per domain, no `types/` or `utils/` subdirectories
 - **Barrel re-exports use `.js` extensions** (`export * from './foo.js'`) — required by `verbatimModuleSyntax` + ESM emit
-- **Types only** — no functions with runtime logic, no third-party imports
+- **Types, constants, and pure helpers only** — no side effects, I/O, or third-party imports
 - **Build**: plain `tsc`, outputs `dist/` with `.d.ts` declarations
 - **Tests**: Vitest in Node environment, co-located in `__tests__/`
 - Consumer packages import via `@my-copilot/shared`, never reach into internal files

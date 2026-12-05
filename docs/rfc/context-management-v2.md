@@ -8,7 +8,7 @@
 当前的上下文流水线（`apps/server/src/prompt/`）在短对话中工作良好，但随着产品向消费级 agent 演进，暴露出三个关键限制：
 
 1. **单一全局预算，无隔离。** `truncateHistory` 仅维护一个 `maxTokens` 数字，并优先丢弃最早的链。系统提示、工具、skills、附件和当前用户轮次共享这一个总额。当附件或工具输出膨胀时，系统会悄悄占用历史或当前轮次的预算，并且没有一等公民位置用于工具输出塑形。
-2. **单一策略，硬编码。** 截断是唯一的策略。summarizer 已经存在（`summarizer.ts`），但仅由双阈值自动触发（`CONTEXT_SUMMARIZE_THRESHOLD=30000` tokens 且 `MIN_MESSAGES_TO_SUMMARIZE=5` 条消息，两者均在 `runner.ts` 中检查）。没有可插拔的策略槽位用于 head-tail preserve、anchor preserve 或基于重要性加权的选择。
+2. **单一策略，硬编码。** 截断是唯一的策略。summarizer 已经存在（`summarizer.ts`），但仅由双阈值自动触发（`CONTEXT_SUMMARIZE_THRESHOLD=30000` tokens 且 `MIN_MESSAGES_TO_SUMMARIZE=5` 条消息，两者均在 `agent-loop/summarize.ts` 中检查）。没有可插拔的策略槽位用于 head-tail preserve、anchor preserve 或基于重要性加权的选择。
 3. **无跨会话记忆。** `message_summaries` 只汇总单个会话。在一个会话中学习到的用户偏好、事实和实体关系，在用户打开新会话时就会丢失，这是消费级产品的决定性缺口。
 
 本 RFC 定义一个预算化、多策略、缓存感知、记忆支撑的上下文层，它保留现有模块作为可选基线，并保持在 `apps/server/src/AGENTS.md` 所要求的扁平函数式模块风格内。
@@ -75,7 +75,7 @@ interface ContextStrategy {
 | `anchor-preserve` | 标记为 `anchor: true`（置顶）的轮次 | 保留所有 anchor + 近期尾部 | 新增 |
 | `importance-preserve` | 有大量工具调用的 agent 运行 | 按 recency × 工具引用计数打分，保留 top-K | 新增 |
 
-summarizer 仍然由 `runner.ts` 中已有的双阈值自动触发（`DEFAULT_SUMMARY_THRESHOLD=30000` 且 `MIN_MESSAGES_TO_SUMMARIZE=5`）；策略只*消费* summary，不改变触发器。一个策略 MAY 设置 `summaryRequested` 来请求 assembler 在带外触发一次 summary，但 runner 阈值仍是后台 summarize 的真值来源。
+summarizer 仍然由 `agent-loop/summarize.ts` 中已有的双阈值自动触发，并由 `runner.ts` 每轮调用（`DEFAULT_SUMMARY_THRESHOLD=30000` 且 `MIN_MESSAGES_TO_SUMMARIZE=5`）；策略只*消费* summary，不改变触发器。一个策略 MAY 设置 `summaryRequested` 来请求 assembler 在带外触发一次 summary，但 runner 阈值仍是后台 summarize 的真值来源。
 
 ### 3. Prompt Caching 适配
 
@@ -150,7 +150,7 @@ CREATE INDEX idx_memories_entities ON memories(entities);
 
 ### 7. 与 Agent Loop v2 的接口契约
 
-`assembleMessagesV2()` 被扩展为返回 `RunContext` 而不是裸 `ChatMessage[]`。`RunContext` 由 Agent Loop v2 RFC（并行任务 T2）权威定义；本 RFC 只约束它*必须*携带的字段，以便上下文层和循环达成一致：
+`assembleMessagesV2()` 返回 `RunContext`（替代原 v1 裸 `ChatMessage[]`）。`RunContext` 由 Agent Loop v2 RFC（并行任务 T2）权威定义；本 RFC 只约束它*必须*携带的字段，以便上下文层和循环达成一致：
 
 ```text
 interface RunContext {
@@ -174,10 +174,10 @@ Agent Loop v2 RFC 拥有完整的 `RunContext` 形状；上下文层必须填充
 | `prompt/token-counter.ts`（`estimateMessagesTokens`，chars/4） | 不变；被每个策略和桶复用。 |
 | `prompt/truncator.ts`（`truncateHistory`） | 包装为 `sliding-window` 策略。 |
 | `prompt/summarizer.ts`（`summarizeHistory`，fail-soft，无工具） | 不变；由 `summary` 降级级和 `sliding-window-summary` 策略调用。 |
-| `prompt/assembler.ts`（`assembleMessagesV2`） | 扩展：返回 `RunContext`，应用桶配额，放置缓存断点，查询记忆。旧调用形态作为包装保留。 |
+| `prompt/assembler.ts`（`assembleMessagesV2`） | 返回 `RunContext`，应用桶配额，放置缓存断点，查询记忆。 |
 | `attachment/parser.ts`（text/docx） | 在 `AttachmentEnvelope` 之后扩展 `pdf`/`image`/`code`/`audio` 类型；fail-soft 契约不变。 |
 | `repo/summary.ts`（`message_summaries`） | 不变；记忆邻近 summary 注入的一个数据源。 |
-| `runner.ts` 双阈值 summarizer 触发器 | 不变；仍是*何时* summarize 的真值来源。策略只消费。 |
+| `agent-loop/summarize.ts` 双阈值 summarizer 触发器（由 `runner.ts` 每轮调用） | 不变；仍是*何时* summarize 的真值来源。策略只消费。 |
 | `repo/message.ts` | 不变；v2 只读，绝不修改消息历史。 |
 
 ## 一致性（Conformance）
@@ -241,8 +241,8 @@ Agent Loop v2 RFC 拥有完整的 `RunContext` 形状；上下文层必须填充
 
 迁移是叠加式的、分阶段的，因此服务器永不中断。
 
-1. **阶段 0 — 先落地契约。** 落地 `RunContext`、`BudgetConfig` 以及 schema/types 文件。`assembleMessagesV2` 返回 `RunContext`，但默认配置复现今天的行为（一个有效桶，遗留回退包装保留旧返回形态）。无 DB 变更。
-2. **阶段 1 — 策略在开关之后。** 新增策略注册表，由 session config 门控。默认保持 `sliding-window`。`runner.ts` 中的 summarizer 触发器保持不动。
+1. **阶段 0 — 先落地契约。** 落地 `RunContext`、`BudgetConfig` 以及 schema/types 文件。`assembleMessagesV2` 返回 `RunContext`，但默认配置复现今天的行为（一个有效桶）。无 DB 变更。
+2. **阶段 1 — 策略在开关之后。** 新增策略注册表，由 session config 门控。默认保持 `sliding-window`。`agent-loop/summarize.ts` 中的 summarizer 触发器保持不动，仍由 `runner.ts` 每轮调用。
 3. **阶段 2 — 记忆表。** 新增迁移 `0004_context_v2_memories.sql` 创建 `memories`。只读；尚无自动记忆抽取。
 4. **阶段 3 — 附件类型。** 在 `AttachmentEnvelope` 之后用 PDF/image/code/audio 扩展 `parseAttachment`。旧类型不变。
 5. **阶段 4 — 缓存断点。** 在 provider 能力开关之后接入 `cache_control` 放置；对不支持的 provider 为 no-op。
@@ -266,7 +266,7 @@ Agent Loop v2 RFC 拥有完整的 `RunContext` 形状；上下文层必须填充
 - `apps/server/src/prompt/token-counter.ts` — `estimateMessagesTokens`，原样复用。
 - `apps/server/src/attachment/parser.ts` — `parseAttachment`，在 §5 中扩展。
 - `apps/server/src/repo/summary.ts` — `message_summaries` 表和 `summarizedUpToMessageId` 边界。
-- `apps/server/src/agent-loop/summarize.ts:87-166` — 双阈值 summarizer 触发器，有意保持不变。
+- `apps/server/src/agent-loop/summarize.ts:87-183` — 双阈值 summarizer 触发器，有意保持不变。
 - `docs/rfc/context-management-v2.schema.json` — `BudgetConfig`、策略配置、记忆和附件的形式化 JSON Schema。
 - `docs/rfc/types/context-management-v2.d.ts` — 同上内容的 TypeScript 类型。
 - `docs/rfc/diagrams/context-management-v2.mmd` — 预算分配和降级链图。
