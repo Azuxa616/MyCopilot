@@ -20,7 +20,8 @@ src/
 │   ├── configStore.ts           # API config, model selection (persisted)
 │   ├── userStore.ts / draftStore.ts / debugStore.ts
 ├── types/            # Frontend-only TS types (timeline.ts, user.ts)
-├── utils/            # Helpers (stream parsing, timeline rebuild, redactor, ...)
+├── utils/            # Helpers (stream parsing, timeline rebuild, redactor, ...);
+│                     # shared UI helpers such as plugin status colors belong here
 ├── views/            # Route-level pages (settings hub under views/settings/)
 ├── router.tsx        # React Router config
 ├── main.tsx          # Mount point (RouterProvider; no App.tsx wrapper)
