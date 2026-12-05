@@ -165,6 +165,8 @@ interface RunContext {
 
 Agent Loop v2 RFC 拥有完整的 `RunContext` 形状；上下文层必须填充上述字段，MAY 不添加任何字段。现有 `assembleMessages` 签名保留为一个薄包装，它调用 v2 路径并只返回 `.messages`，为尚未迁移的调用方保留向后兼容。
 
+> **修订注记（PR #11）**：全部生产调用方已迁移至 `assembleMessagesV2`，遗留 v1 `assembleMessages` 向后兼容包装函数已随 PR #11 正式退役移除。
+
 ## 概念映射（现有 → 新）
 
 | 现有模块 | v2 角色 |
@@ -187,7 +189,7 @@ Agent Loop v2 RFC 拥有完整的 `RunContext` 形状；上下文层必须填充
 - 合规实现必须在 assembler、策略或附件解析器中遇到降级输入时不得抛出（C3）；它返回 `status: "context_overflow"` 或部分的 `AttachmentParseResult`，匹配 `parseAttachment` 上永不抛出的契约。
 - 合规实现必须将对记忆的检索表达为针对 `memories` 表的 SQL（C4）；引入 embedding 索引或 ANN 存储违反本 RFC（见非目标和 ADR-3）。
 - 合规实现必须至多发出四个 `cache_control` 断点（C5），只放在稳定前缀（system、tools、summary）上，绝不放在工作轮次或工具输出上。
-- 合规实现必须保持遗留 `assembleMessages` 参数形态向后兼容（C6）：在不存在 v2 配置时，它产生与 pre-v2 实现字节相同的 `messages`。
+- 合规实现必须保持遗留 `assembleMessages` 参数形态向后兼容（C6）：在不存在 v2 配置时，它产生与 pre-v2 实现字节相同的 `messages`。（**修订注记（PR #11）**：过渡期已结束，遗留 `assembleMessages` 入口已随 PR #11 正式退役移除，本条款归档失效。）
 
 ## 反例
 

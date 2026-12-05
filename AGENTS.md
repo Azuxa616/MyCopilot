@@ -18,9 +18,7 @@ MyCopilot/
 ├── plugins/       # External plugin examples (e.g. bilibili-search)
 ├── docker/        # Multi-stage Dockerfile + docker-compose
 ├── docs/          # Project documentation (RFCs, designs, plans)
-├── scripts/       # Dev/build helper scripts
-├── .agents/       # AI agent skills (opencode)
-└── .sisyphus/     # Sisyphus planning artifacts
+└── scripts/       # Dev/build helper scripts
 ```
 
 ## WHERE TO LOOK
@@ -42,7 +40,7 @@ MyCopilot/
 | State stores | `apps/web/src/store/` | sessionStore (+ agent-state/stream-handlers split), configStore, userStore, draftStore, debugStore |
 | Components | `apps/web/src/components/` | PascalCase dirs, see AGENTS.md |
 | Docker config | `docker/` | Dockerfile + docker-compose.yml |
-| AI skills | `.agents/skills/` | opencode skill definitions |
+| Frontend conventions | `apps/web/src/AGENTS.md` | Web structure, state, and SVG icon rules |
 
 ## CODE MAP
 | Symbol | Type | Location | Role |
@@ -54,7 +52,7 @@ MyCopilot/
 | `sessionStore` | Store | `apps/web/src/store/sessionStore.ts` | Chat session state; stream handlers in `stream-handlers.ts`, agent-state machine in `agent-state.ts` |
 | `configStore` | Store | `apps/web/src/store/configStore.ts` | API config, model selection (persisted) |
 | `api` | Barrel | `apps/web/src/api/index.ts` | Re-exports `real.ts`, which barrels `api/real/` domain modules |
-| `gracefulShutdown` | Function | `apps/server/src/index.ts:82` | Server graceful shutdown handler |
+| `gracefulShutdown` | Function | `apps/server/src/index.ts` | Server graceful shutdown handler |
 
 ## CONVENTIONS
 - **Bundler**: Uses `rolldown-vite@7.2.2` (pnpm override), NOT standard Vite
@@ -105,7 +103,7 @@ pnpm --filter server dev  # Server dev only
 ```
 
 ## NOTES
-- Monorepo: pnpm workspace with `apps/*`, `packages/*` and `plugins/*`
+- Monorepo: pnpm workspace with `apps/*` and `packages/*` (`plugins/` is a plain directory for external plugin examples, not a pnpm workspace member)
 - Server serves web static files in production (serves `apps/web/dist/`)
 - Web proxies `/api` → `localhost:3000` in dev mode
 - Database: SQLite stored in `apps/server/data/` (gitignored)

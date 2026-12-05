@@ -43,7 +43,7 @@ components/
 - Component-specific hooks live inside the component dir under `hooks/`, never at the top level.
 - Styling is TailwindCSS v4 only. No CSS modules, no styled-components.
 - State comes from Zustand stores in `src/store/`. Components stay presentational where possible.
-- Icons: standalone `.svg` under `assets/icon/`, imported with `?react` (see the svg-icons skill). No inline `<svg>`.
+- Icons: standalone `.svg` under `assets/icon/`, imported with `?react` (see `apps/web/src/AGENTS.md`). No inline `<svg>`.
 - Barrel exports keep import paths flat: `import { ChatShell } from '@/components/ChatShell'`.
 
 ## KNOWN TODOs

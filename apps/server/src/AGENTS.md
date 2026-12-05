@@ -14,7 +14,7 @@ src/
 │                   #   messages, models, plugins, providers, sessions, settings, skills, tools
 ├── middleware/     # tokenAuth, CORS, logger, error
 ├── llm/            # OpenAI-compatible clients (openai.ts, ollama.ts, base, tester)
-├── streaming/      # SSE lifecycle, agent-event bridge, registry, stop, sse-protocol
+├── streaming/      # SSE lifecycle, agent-event bridge, attach, registry, stop, sse-protocol
 ├── agent-loop/     # Multi-turn agent loop: runner, summarize, types, run-state,
 │                   #   stop-router, loop-guard
 ├── prompt/         # Prompt assembly (assembler.ts, Context v2 only), truncator,
@@ -25,7 +25,7 @@ src/
 ├── plugin/         # Plugin loader, store, validate, capabilities (-mcp/-skills/combined), upload
 ├── mcp/            # MCP server manager, transport-factory, sync
 ├── jobs/           # Background job worker + agent-loop handler
-├── capability/     # Model capability classification, probe, learning
+├── capability/     # Model capability classification, probe, learning, resolve
 ├── demo/           # Demo seed + demo tools
 └── utils/          # mask, response, schema-adapter
 ```
@@ -39,7 +39,7 @@ src/
 | Change the agent loop | `agent-loop/runner.ts` | Types in `types.ts`, summarize helpers in `summarize.ts`; stop routing in `stop-router.ts` |
 | Add a builtin tool | `tools/builtins/` | Register in `tools/builtins/index.ts` |
 | Wire a new LLM provider | `llm/` | Keep OpenAI-compatible request shape |
-| Tweak request pipeline | `index.ts` middleware order | tokenAuth → CORS → logger → error |
+| Tweak request pipeline | `index.ts` middleware order | CORS → logger → onError → tokenAuth(/api/*) |
 | Edit SSE behavior | `streaming/lifecycle.ts` | Per-event bridge lives in `streaming/agent-event.ts` |
 | Assemble prompts | `prompt/assembler.ts` | `assembleMessagesV2` only (v1 retired); budget/truncation degrade chain inside |
 | Parse uploads | `attachment/parser.ts` | Returns `AttachmentParseResult`, never throws |
