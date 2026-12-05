@@ -11,7 +11,7 @@ import { Badge } from '../../components/common/Badge'
 import { showMessageAlert } from '../../components/common/Alert/alertUtils'
 import PluginInstallModal from '../../components/PluginInstallModal'
 import PluginEventsModal from '../../components/PluginEventsModal'
-import { stateColorClass } from './plugin-status-colors'
+import { stateColorClass } from '../../utils/plugin-status-colors'
 
 // ─── Badge helpers ───
 

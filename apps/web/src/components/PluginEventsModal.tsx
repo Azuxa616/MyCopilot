@@ -4,7 +4,7 @@ import type { PluginRecord, PluginLifecycleEvent } from '@my-copilot/shared'
 import { api } from '../api'
 import Modal from './common/Modal'
 import { Badge } from './common/Badge'
-import { stateColorClass } from '../views/settings/plugin-status-colors'
+import { stateColorClass } from '../utils/plugin-status-colors'
 
 interface EventsModalProps {
   /** 当前查看事件的插件；null 时 Modal 关闭。 */

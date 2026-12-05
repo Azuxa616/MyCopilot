@@ -24,11 +24,11 @@ import {
 } from './registry.js';
 import { handleAgentEvent, writeRunResultEvent } from './agent-event.js';
 
-// Agent 事件 → SSE 桥接已抽取至 agent-event.ts，保持既有导出路径。
+// Agent 事件 → SSE 桥接已抽取至 agent-event.ts；此处为拆分后新增透传导出，供集中引用与测试使用。
 export { handleAgentEvent };
 
 /** Parameters for the stream message handler. */
-interface StreamMessageParams {
+export interface StreamMessageParams {
   sessionId: string;
   userMessage: Message;
   provider: Provider;

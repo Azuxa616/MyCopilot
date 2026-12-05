@@ -15,16 +15,16 @@ import {
 import { findSendingAssistantId } from './session-store-types';
 import { createStreamHandlers } from './stream-handlers';
 
-// 兼容导出：Agent 状态机与 SSE 回调工厂已拆分至 ./agent-state 与
-// ./stream-handlers，此处保持既有导入路径不变。
+// 兼容导出：Agent 状态机已拆分至 ./agent-state，此处保持既有导入路径不变。
 export { transitionAgentState } from './agent-state';
-export { toolCallKey } from './session-store-types';
 export type {
     AgentState,
     AgentStateTrigger,
     ActiveToolCall,
     PendingQuestion,
 } from './agent-state';
+// 拆分后自 ./session-store-types 新增导出，供内部模块与测试使用（非既有导入路径）。
+export { toolCallKey } from './session-store-types';
 
 // Sentinel value for a "pending" (not-yet-created) session
 export const NEW_SESSION_SENTINEL = '__new__';
