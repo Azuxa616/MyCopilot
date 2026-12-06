@@ -198,9 +198,9 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
           // 等待期标志先行：事件写入前端前就进入豁免窗口，避免
           // 「确认事件已发但断连竞态落在标志置位前」的窗口期 abort。
           if (event.type === 'tool_confirmation_required') {
-            setRunWaiting(sessionId, true);
+            setRunWaiting(sessionId, true, event.approval.approvalId);
           } else if (event.type === 'tool_confirmation_settled') {
-            setRunWaiting(sessionId, false);
+            setRunWaiting(sessionId, false, event.approval.approvalId);
           }
           await handleAgentEvent(event, {
             write: writeEvent,

@@ -47,6 +47,8 @@ describe('ask_user executor', () => {
     ['optionDescriptions 过长', [{ ...validQuestion, optionDescriptions: ['A', 'x'.repeat(QUESTION_CARD_LIMITS.maxOptionDescriptionChars + 1)] }]],
     ['allowCustomOption 非布尔', [{ ...validQuestion, allowCustomOption: 'yes' }]],
     ['customOptionLabel 过长', [{ ...validQuestion, customOptionLabel: 'x'.repeat(QUESTION_CARD_LIMITS.maxCustomLabelChars + 1) }]],
+    ['开启自定义选项时默认「其他」与 options 重名', [{ ...validQuestion, options: ['A', '其他'], allowCustomOption: true }]],
+    ['开启自定义选项时 customOptionLabel 与 options 重名', [{ ...validQuestion, options: ['A', '自定义'], allowCustomOption: true, customOptionLabel: '自定义' }]],
   ])('拒绝无效输入：%s', async (_name, questions) => {
     const result = await askUserExecutor.execute({ questions }, { sessionId });
     expect(result.isError).toBe(true);

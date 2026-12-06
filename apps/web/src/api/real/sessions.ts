@@ -145,7 +145,10 @@ export async function updateSession(id: string, params: Partial<CreateSessionPar
  * 无活动 Run 时发 `event: idle` 后关闭；终态事件后关闭。
  * 返回原始 Response 供 parseSSEStream 消费。
  */
-export async function attachSessionEvents(sessionId: string): Promise<Response> {
-    const response = await fetchWithAuth(`/api/sessions/${encodeURIComponent(sessionId)}/events`);
+export async function attachSessionEvents(sessionId: string, signal?: AbortSignal): Promise<Response> {
+    const response = await fetchWithAuth(
+        `/api/sessions/${encodeURIComponent(sessionId)}/events`,
+        signal ? { signal } : {},
+    );
     return response;
 }

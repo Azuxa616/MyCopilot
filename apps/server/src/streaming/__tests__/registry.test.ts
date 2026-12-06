@@ -139,6 +139,30 @@ describe('Run event buffer / waiting / sinks', () => {
     closeRun('buf-3');
   });
 
+  it('tracks parallel waiting approvals independently and prunes settled confirmation frames', () => {
+    setRunWaiting('buf-parallel', true, 'app-1');
+    appendRunEvent('buf-parallel', {
+      event: 'confirmation_required',
+      data: JSON.stringify({ approvalId: 'app-1', toolName: 'ask_user' }),
+    });
+    setRunWaiting('buf-parallel', true, 'app-2');
+    appendRunEvent('buf-parallel', {
+      event: 'confirmation_required',
+      data: JSON.stringify({ approvalId: 'app-2', toolName: 'ask_user' }),
+    });
+    expect(isRunWaiting('buf-parallel')).toBe(true);
+
+    // 结算 app-1：app-2 仍在等待，waiting 保持为 true，且仅 app-1 的帧从重放缓冲移除
+    setRunWaiting('buf-parallel', false, 'app-1');
+    expect(isRunWaiting('buf-parallel')).toBe(true);
+    const replay = attachRunSink('buf-parallel', makeSink());
+    expect(replay.map((f) => JSON.parse(f.data).approvalId)).toEqual(['app-2']);
+
+    setRunWaiting('buf-parallel', false, 'app-2');
+    expect(isRunWaiting('buf-parallel')).toBe(false);
+    closeRun('buf-parallel');
+  });
+
   it('buffer caps frames to prevent unbounded growth', () => {
     for (let i = 0; i < 5000; i++) {
       appendRunEvent('buf-4', { event: 'delta', data: 'x'.repeat(100) });

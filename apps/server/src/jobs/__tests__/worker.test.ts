@@ -21,9 +21,12 @@ vi.mock('../../repo/job.js', () => ({
   failWaitingJobsOnStartup: (...args: unknown[]) => mockFailWaitingJobsOnStartup(...args),
 }));
 
-// worker 启动时还会清理过期的工具审批记录，这里一并 mock 掉
+// worker 启动时还会清理过期的工具审批记录并取消重启遗留的 pending 审批，这里一并 mock 掉
+const mockExpirePendingToolApprovals = vi.fn();
+const mockCancelAllPendingToolApprovals = vi.fn();
 vi.mock('../../repo/tool-approval.js', () => ({
-  expirePendingToolApprovals: vi.fn(),
+  expirePendingToolApprovals: (...args: unknown[]) => mockExpirePendingToolApprovals(...args),
+  cancelAllPendingToolApprovals: (...args: unknown[]) => mockCancelAllPendingToolApprovals(...args),
 }));
 
 import {
@@ -84,6 +87,8 @@ describe('job worker', () => {
   it('start() reclaims stale jobs and calls claimJob on the first poll', async () => {
     await start();
 
+    expect(mockExpirePendingToolApprovals).toHaveBeenCalledTimes(1);
+    expect(mockCancelAllPendingToolApprovals).toHaveBeenCalledTimes(1);
     expect(mockReclaimStaleJobs).toHaveBeenCalledTimes(1);
     // Single-worker claims with a stable worker id.
     expect(mockClaimJob).toHaveBeenCalledWith('worker-1');

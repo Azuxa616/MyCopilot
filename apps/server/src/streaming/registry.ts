@@ -90,7 +90,8 @@ export interface RunEventSink {
 interface RunBufferState {
   frames: RunEventFrame[];
   approxBytes: number;
-  waiting: boolean;
+  waitingIds: Set<string>;
+  waitingCount: number;
   sinks: Set<RunEventSink>;
 }
 
@@ -103,10 +104,20 @@ const runBuffers = new Map<string, RunBufferState>();
 function ensureBuffer(sessionId: string): RunBufferState {
   let state = runBuffers.get(sessionId);
   if (!state) {
-    state = { frames: [], approxBytes: 0, waiting: false, sinks: new Set() };
+    state = { frames: [], approxBytes: 0, waitingIds: new Set(), waitingCount: 0, sinks: new Set() };
     runBuffers.set(sessionId, state);
   }
   return state;
+}
+
+function isConfirmationFrameFor(frame: RunEventFrame, approvalId: string): boolean {
+  if (frame.event !== 'confirmation_required') return false;
+  try {
+    const parsed = JSON.parse(frame.data) as { approvalId?: unknown };
+    return parsed.approvalId === approvalId;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -125,7 +136,10 @@ export function appendRunEvent(sessionId: string, frame: RunEventFrame): void {
     if (!dropped) break;
     state.approxBytes -= dropped.event.length + dropped.data.length + 16;
   }
-  if (TERMINAL_SSE_EVENTS.has(frame.event)) state.waiting = false;
+  if (TERMINAL_SSE_EVENTS.has(frame.event)) {
+    state.waitingIds.clear();
+    state.waitingCount = 0;
+  }
   for (const sink of state.sinks) {
     void sink.write(frame).catch(() => {
       state.sinks.delete(sink);
@@ -135,14 +149,34 @@ export function appendRunEvent(sessionId: string, frame: RunEventFrame): void {
 
 /**
  * 等待期标志：Run 挂起等用户输入（ask_user / 工具确认）时为 true。
- * 断连豁免（lifecycle onAbort）据此决定是否中止 Run。
+ * 断连豁免（lifecycle onAbort）据此决定是否中止 Run；
+ * 传入 approvalId 时按审批集合精确隔离并行多卡，避免单卡结算误关其余审批豁免。
  */
-export function setRunWaiting(sessionId: string, waiting: boolean): void {
-  ensureBuffer(sessionId).waiting = waiting;
+export function setRunWaiting(sessionId: string, waiting: boolean, approvalId?: string): void {
+  const state = ensureBuffer(sessionId);
+  if (approvalId !== undefined) {
+    if (waiting) {
+      state.waitingIds.add(approvalId);
+    } else {
+      state.waitingIds.delete(approvalId);
+      // 剔除已结算审批的 confirmation_required 帧，避免并行多卡或历史轮次在重放时重复复活。
+      let removedBytes = 0;
+      state.frames = state.frames.filter((frame) => {
+        if (!isConfirmationFrameFor(frame, approvalId)) return true;
+        removedBytes += frame.event.length + frame.data.length + 16;
+        return false;
+      });
+      state.approxBytes = Math.max(0, state.approxBytes - removedBytes);
+    }
+    return;
+  }
+  state.waitingCount = waiting ? state.waitingCount + 1 : Math.max(0, state.waitingCount - 1);
 }
 
 export function isRunWaiting(sessionId: string): boolean {
-  return runBuffers.get(sessionId)?.waiting ?? false;
+  const state = runBuffers.get(sessionId);
+  if (!state) return false;
+  return state.waitingIds.size > 0 || state.waitingCount > 0;
 }
 
 /** 该会话是否有活动 Run（供重连端点判断 idle / 重放）。 */

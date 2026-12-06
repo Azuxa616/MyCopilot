@@ -212,4 +212,68 @@ describe('QuestionCard read-only / invalid states', () => {
     expect(none.container.textContent).toContain('等待你的回答')
     none.unmount()
   })
+
+  it('多卡同页：已答卡片与待答卡片共存时，点击第二张卡片选项标签可正常选中并提交', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const onSubmitSecond = vi.fn()
+    const answered: QuestionCardAnswer = {
+      status: 'answered',
+      answers: [{ index: 0, status: 'answered', selections: ['方案 A'] }],
+    }
+    act(() => {
+      root.render(
+        <div>
+          <QuestionCard
+            spec={singleSpec}
+            state="answered"
+            answer={answered}
+            onSubmit={vi.fn()}
+            onSkip={vi.fn()}
+          />
+          <QuestionCard
+            spec={singleSpec}
+            state="interactive"
+            onSubmit={onSubmitSecond}
+            onSkip={vi.fn()}
+          />
+        </div>,
+      )
+    })
+
+    const labels = Array.from(container.querySelectorAll('label')).filter((el) =>
+      el.textContent?.includes('方案 B'),
+    )
+    expect(labels).toHaveLength(2)
+    fireEvent.click(labels[1]!)
+
+    const submitBtn = screen.getByRole('button', { name: '提交回答' }) as HTMLButtonElement
+    expect(submitBtn.disabled).toBe(false)
+    fireEvent.click(submitBtn)
+    expect(onSubmitSecond).toHaveBeenCalledWith({
+      status: 'answered',
+      answers: [{ index: 0, status: 'answered', selections: ['方案 B'] }],
+    })
+
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  it('自定义选项 UI：交互态无多余冒号前缀，已答态纯文本展示不重复且无禁用输入框', () => {
+    const interactive = renderCard({ spec: multiSpec })
+    fireEvent.click(optionRow('其他想法'))
+    expect(interactive.container.textContent).not.toContain('其他想法：')
+    interactive.unmount()
+
+    const answer: QuestionCardAnswer = {
+      status: 'answered',
+      answers: [{ index: 0, status: 'answered', selections: ['其他想法'], customText: '支持暗色主题' }],
+      answeredAt: '2026-10-31T10:00:00.000Z',
+    }
+    const answered = renderCard({ spec: multiSpec, state: 'answered', answer })
+    expect(answered.container.querySelectorAll('input[type="text"]')).toHaveLength(0)
+    expect(answered.container.textContent?.split('支持暗色主题').length).toBe(2)
+    answered.unmount()
+  })
 })

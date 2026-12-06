@@ -13,6 +13,7 @@ import { listRegisteredTools } from '../tools/registry.js';
 import {
   resolveToolApproval,
   getPendingToolApproval,
+  hasActiveApprovalWaiter,
 } from '../tools/confirmation.js';
 import type {
   SafetyLevel,
@@ -46,17 +47,19 @@ toolsApp.post('/', () => {
 toolsApp.get('/pending', (c) => {
   const sessionId = c.req.query('sessionId');
   if (!sessionId) throw new HttpError(400, 'sessionId 必填。');
-  const approvals = listPendingToolApprovals(sessionId).map(approval => ({
-    approvalId: approval.approvalId,
-    toolCallId: approval.toolCallId,
-    toolName: approval.tool.name,
-    arguments: approval.arguments,
-    safetyLevel: approval.safetyLevel,
-    source: approval.tool.source,
-    sourceMcpId: approval.tool.sourceMcpId,
-    expiresAt: approval.expiresAt,
-    createdAt: approval.createdAt,
-  }));
+  const approvals = listPendingToolApprovals(sessionId)
+    .filter(approval => hasActiveApprovalWaiter(approval.approvalId))
+    .map(approval => ({
+      approvalId: approval.approvalId,
+      toolCallId: approval.toolCallId,
+      toolName: approval.tool.name,
+      arguments: approval.arguments,
+      safetyLevel: approval.safetyLevel,
+      source: approval.tool.source,
+      sourceMcpId: approval.tool.sourceMcpId,
+      expiresAt: approval.expiresAt,
+      createdAt: approval.createdAt,
+    }));
   return successResponse(c, { approvals });
 });
 
@@ -187,9 +190,17 @@ toolsApp.post('/execute', async (c) => {
  */
 toolsApp.post('/confirm/:approvalId', async (c) => {
   const approvalId = c.req.param('approvalId');
-  const body = await c.req.json<{ approved?: boolean; answer?: unknown }>();
+  const rawBody = await c.req.json<unknown>().catch(() => {
+    throw new HttpError(400, 'Invalid JSON body');
+  });
+  if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+    throw new HttpError(400, 'Invalid JSON body');
+  }
+  const body = rawBody as { approved?: boolean; answer?: unknown };
   const pending = getPendingToolApproval(approvalId);
-  if (!pending) throw new HttpError(404, 'No pending confirmation for this approvalId');
+  if (!pending || !hasActiveApprovalWaiter(approvalId)) {
+    throw new HttpError(404, 'No pending confirmation for this approvalId');
+  }
   let payload: string | undefined;
   if (pending.tool.name === 'ask_user') {
     try {
@@ -217,7 +228,7 @@ toolsApp.post('/confirm/:approvalId', async (c) => {
 toolsApp.get('/calls/:approvalId', (c) => {
   const approvalId = c.req.param('approvalId');
   const pending = getPendingToolApproval(approvalId);
-  if (!pending) {
+  if (!pending || !hasActiveApprovalWaiter(approvalId)) {
     throw new HttpError(404, 'No pending confirmation for this approvalId');
   }
   return successResponse(c, pending);

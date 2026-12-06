@@ -189,14 +189,22 @@ export function createStreamHandlers(sessionId: string, set: SessionSet, get: Se
                 activeToolCalls: state.activeToolCalls.map((call) =>
                     call.id === toolCallId ? { ...call, status: 'done' } : call
                 ),
-                // ask_user 提问的结果已到达（作答/跳过/超时）：清除挂起提问。
-                ...(state.pendingQuestion?.toolCallId === toolCallId
-                    ? { pendingQuestion: null }
+                // ask_user 提问的结果已到达（作答/跳过/超时）：仅清除对应 toolCallId 的挂起项。
+                ...(toolCallId in state.pendingQuestions
+                    ? {
+                        pendingQuestions: Object.fromEntries(
+                            Object.entries(state.pendingQuestions).filter(([id]) => id !== toolCallId),
+                        ),
+                    }
+                    : {}),
+                ...(state.pendingConfirmation?.toolCallId === toolCallId
+                    ? { pendingConfirmation: null }
                     : {}),
             }));
         },
         onDone: (title: string, content?: string) => {
             transition('stream_done');
+            set({ pendingQuestions: {}, pendingConfirmation: null });
             const messages = get().messagesCache[sessionId] || [];
             const sendingId = findSendingAssistantId(messages);
             if (sendingId) {
@@ -213,6 +221,7 @@ export function createStreamHandlers(sessionId: string, set: SessionSet, get: Se
         onError: (errorMsg: string) => {
             if (get().abortController?.signal.aborted) return;
             transition('stream_error');
+            set({ pendingQuestions: {}, pendingConfirmation: null });
             const messages = get().messagesCache[sessionId] || [];
             const sendingId = findSendingAssistantId(messages);
             if (sendingId) {
@@ -225,6 +234,7 @@ export function createStreamHandlers(sessionId: string, set: SessionSet, get: Se
         },
         onAborted: () => {
             transition('stream_aborted');
+            set({ pendingQuestions: {}, pendingConfirmation: null });
             const messages = get().messagesCache[sessionId] || [];
             const sendingId = findSendingAssistantId(messages);
             if (sendingId) {
@@ -234,15 +244,18 @@ export function createStreamHandlers(sessionId: string, set: SessionSet, get: Se
         },
         onConfirmationRequired: (data: ConfirmationEventData) => {
             if (data.toolName === 'ask_user') {
-                // 提问不弹确认窗：渲染为时间线内的问答卡片。
-                set({
-                    pendingQuestion: {
-                        approvalId: data.approvalId,
-                        toolCallId: data.toolCallId,
-                        messageId: data.messageId,
-                        expiresAt: data.expiresAt,
+                // 提问不弹确认窗：按 toolCallId 独立登记，支持同一 Run 并行多张问答卡片。
+                set((state) => ({
+                    pendingQuestions: {
+                        ...state.pendingQuestions,
+                        [data.toolCallId]: {
+                            approvalId: data.approvalId,
+                            toolCallId: data.toolCallId,
+                            messageId: data.messageId,
+                            expiresAt: data.expiresAt,
+                        },
                     },
-                });
+                }));
             } else {
                 set({ pendingConfirmation: data });
             }

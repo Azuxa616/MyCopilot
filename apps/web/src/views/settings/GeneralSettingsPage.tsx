@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
+import { ASK_USER_MAX_TIMEOUT_MS } from '@my-copilot/shared'
 import { api } from '../../api'
 import Switch from '../../components/common/Switch'
 import { showMessageAlert } from '../../components/common/Alert/alertUtils'
+
+const MAX_TIMEOUT_SECONDS = Math.floor(ASK_USER_MAX_TIMEOUT_MS / 1000)
 
 export function GeneralSettingsPage() {
   const [enabled, setEnabled] = useState(false)
@@ -21,7 +24,7 @@ export function GeneralSettingsPage() {
   }, [])
 
   const duration = Number(seconds)
-  const valid = !enabled || (Number.isInteger(duration) && duration >= 1 && duration <= 604800)
+  const valid = !enabled || (Number.isInteger(duration) && duration >= 1 && duration <= MAX_TIMEOUT_SECONDS)
 
   const save = async () => {
     if (!valid) return
@@ -55,14 +58,14 @@ export function GeneralSettingsPage() {
           <input
             type="number"
             min={1}
-            max={604800}
+            max={MAX_TIMEOUT_SECONDS}
             step={1}
             value={seconds}
             disabled={!enabled || loading}
             onChange={(event) => setSeconds(event.target.value)}
             className="w-48 rounded-lg border border-border-base bg-bg-elevated px-3 py-2 text-sm focus:border-primary-500 focus:outline-none disabled:opacity-50"
           />
-          {!valid && <span className="text-xs text-error-600">请输入 1 至 604800 之间的整数秒数。</span>}
+          {!valid && <span className="text-xs text-error-dark">请输入 1 至 {MAX_TIMEOUT_SECONDS} 之间的整数秒数。</span>}
         </label>
         <div>
           <button

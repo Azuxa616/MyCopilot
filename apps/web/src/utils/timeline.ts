@@ -31,8 +31,8 @@ export function attachTimelines(
     const [terminal] = terminals;
     if (terminals.length === 1 && terminal !== undefined) {
       const attached: MessageWithTimeline = { ...terminal };
-      // 先决定用哪组 timeline：live 占位（isLocal）即使空也优先用 entries 重建，
-      // 然后从 pendingToolResults 回填 answer（卡片只读回放依赖 result）。
+      // 优先保留消息上已有的 live timeline，否则使用中间轮重建的 entries，
+      // 再从 pendingToolResults 回填尚未收到结果的工具输出（卡片只读回放依赖 result）。
       const baseTimeline = attached.timeline && attached.timeline.length > 0 ? attached.timeline : entries;
       if (baseTimeline.length > 0) {
         attached.timeline = baseTimeline.map((e) => {
@@ -41,11 +41,6 @@ export function attachTimelines(
           }
           return e;
         });
-      }
-      // live 占位消息（isLocal）的 content 是 lead 文本快照，不应作为正文重复展示；
-      // 清空以避免 lead + 正文重复（卡片/时间线仍保留 lead）。
-      if (attached.isLocal) {
-        attached.content = '';
       }
       out.push(attached);
     } else {

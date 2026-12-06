@@ -9,7 +9,7 @@
 // 安全约束：纯文本渲染——选项、问题、自定义文本一律作为 React 文本节点输出，
 // 绝不使用 dangerouslySetInnerHTML / markdown 渲染。
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type {
   QuestionCardSpec,
   QuestionCardQuestion,
@@ -80,21 +80,25 @@ function Countdown({ expiresAt }: { expiresAt: number }) {
 
 /** 单题渲染（interactive 可交互 / answered 只读高亮共用布局）。 */
 function QuestionItem({
+  cardId,
   question,
   index,
   selections,
   customText,
   readOnly,
   interactive,
+  answeredPlayback = false,
   onToggle,
   onCustomTextChange,
 }: {
+  cardId: string
   question: QuestionCardQuestion
   index: number
   selections: string[]
   customText: string
   readOnly: boolean
   interactive: boolean
+  answeredPlayback?: boolean
   onToggle?: (label: string) => void
   onCustomTextChange?: (text: string) => void
 }) {
@@ -107,7 +111,7 @@ function QuestionItem({
   }, [interactive, customSelected])
 
   const groupRole = question.mode === 'single' ? 'radiogroup' : 'group'
-  const groupName = `question-card-q${index}`
+  const groupName = `${cardId}-q${index}`
 
   return (
     <fieldset
@@ -183,22 +187,25 @@ function QuestionItem({
               />
               <span className="min-w-0 break-words">{customLabel}</span>
             </label>
-            {(customSelected || (readOnly && customText.length > 0)) && (
-              <>
-              <span className="ml-6 text-xs text-text-tertiary">{customLabel}：{readOnly ? customText : ''}</span>
-              <input
-                ref={customInputRef}
-                type="text"
-                value={customText}
-                disabled={readOnly}
-                maxLength={QUESTION_CARD_LIMITS.maxCustomTextChars}
-                placeholder="请输入你的答案…"
-                aria-label={`${customLabel}（必填）`}
-                onChange={(e) => onCustomTextChange?.(e.target.value)}
-                className="w-full rounded-md border border-border-base bg-bg-elevated px-2.5 py-1.5 text-sm text-text-primary placeholder:text-text-disabled focus:border-primary-400 focus:outline-none disabled:opacity-60"
-              />
-              </>
-            )}
+            {answeredPlayback
+              ? (customSelected || customText.length > 0) && customText.length > 0 && (
+                  <p className="ml-6 rounded-md border border-border-light bg-bg-elevated px-2.5 py-1.5 text-sm text-text-primary break-words">
+                    {customText}
+                  </p>
+                )
+              : customSelected && (
+                  <input
+                    ref={customInputRef}
+                    type="text"
+                    value={customText}
+                    disabled={readOnly}
+                    maxLength={QUESTION_CARD_LIMITS.maxCustomTextChars}
+                    placeholder="请输入你的答案…"
+                    aria-label={`${customLabel}（必填）`}
+                    onChange={(e) => onCustomTextChange?.(e.target.value)}
+                    className="w-full rounded-md border border-border-base bg-bg-elevated px-2.5 py-1.5 text-sm text-text-primary placeholder:text-text-disabled focus:border-primary-400 focus:outline-none disabled:opacity-60"
+                  />
+                )}
           </div>
         )}
       </div>
@@ -219,6 +226,7 @@ export default function QuestionCard({
   submitting = false,
   expiresAt = 0,
 }: QuestionCardProps) {
+  const cardId = useId()
   const questions = spec.questions
   const [selections, setSelections] = useState<string[][]>(() => questions.map(() => []))
   const [customTexts, setCustomTexts] = useState<string[]>(() => questions.map(() => ''))
@@ -228,7 +236,7 @@ export default function QuestionCard({
   // 提交校验：每题 ≥1 项选择；选了「其他」的题必须填写非空 customText。
   const canSubmit = useMemo(() => {
     return questions.every((q, i) => {
-      if (selections[i]?.length === 0) return false
+      if ((selections[i]?.length ?? 0) === 0) return false
       if (isCustomSelected(q, selections[i] ?? []) && (customTexts[i] ?? '').trim().length === 0) return false
       return true
     })
@@ -317,12 +325,14 @@ export default function QuestionCard({
             return (
               <QuestionItem
                 key={i}
+                cardId={cardId}
                 question={q}
                 index={i}
                 selections={entry?.selections ?? []}
                 customText={entry?.customText ?? ''}
                 readOnly
                 interactive={false}
+                answeredPlayback
               />
             )
           })}
@@ -342,6 +352,7 @@ export default function QuestionCard({
       {questions.map((q, i) => (
         <QuestionItem
           key={i}
+          cardId={cardId}
           question={q}
           index={i}
           selections={selections[i] ?? []}

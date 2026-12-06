@@ -57,6 +57,9 @@ function normalizeEntry(value: unknown, spec: QuestionCardSpec): QuestionAnswerE
   if (entry.selections.length === 0) throw new Error('已回答的题目 selections 不能为空。');
   if (question.mode === 'single' && entry.selections.length > 1) throw new Error('单选题只能选择一个选项。');
   const selections = entry.selections as string[];
+  if (new Set(selections).size !== selections.length) {
+    throw new Error('selections 不能包含重复选项。');
+  }
   if (selections.some(selection => !question.options.includes(selection) && !(customAllowed && selection === customLabel))) {
     throw new Error('selections 包含不在问题选项中的值。');
   }
@@ -68,6 +71,6 @@ function normalizeEntry(value: unknown, spec: QuestionCardSpec): QuestionAnswerE
     index: entry.index,
     status: 'answered',
     selections,
-    ...(hasCustom ? { customText: entry.customText as string } : {}),
+    ...(hasCustom ? { customText: (entry.customText as string).trim() } : {}),
   };
 }

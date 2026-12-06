@@ -77,3 +77,6 @@ export const QUESTION_CARD_LIMITS = {
 
 /** 设置存储键（config 表）：ask_user 等待超时毫秒数；'0' 或缺省 = 不超时（挂起）。 */
 export const ASK_USER_TIMEOUT_CONFIG_KEY = 'ask_user_timeout_ms';
+
+/** ask_user 等待超时上限（7 天 = 604_800_000 ms，远小于 32 位有符号整数上限，防 Node setTimeout 溢出）。 */
+export const ASK_USER_MAX_TIMEOUT_MS = 604_800_000;

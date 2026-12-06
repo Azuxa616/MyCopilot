@@ -4,7 +4,7 @@ import type {
   QuestionCardAnswer,
   QuestionAnswerEntry,
 } from '../question-card';
-import { QUESTION_CARD_LIMITS, ASK_USER_TIMEOUT_CONFIG_KEY } from '../question-card';
+import { QUESTION_CARD_LIMITS, ASK_USER_TIMEOUT_CONFIG_KEY, ASK_USER_MAX_TIMEOUT_MS } from '../question-card';
 
 describe('question-card shared types', () => {
   it('QUESTION_CARD_LIMITS 暴露全部上限字段', () => {
@@ -15,8 +15,10 @@ describe('question-card shared types', () => {
     expect(QUESTION_CARD_LIMITS.maxCustomTextChars).toBe(2000);
   });
 
-  it('ASK_USER_TIMEOUT_CONFIG_KEY 为设置存储键', () => {
+  it('ASK_USER_TIMEOUT_CONFIG_KEY 与 ASK_USER_MAX_TIMEOUT_MS 暴露设置键与安全上限', () => {
     expect(ASK_USER_TIMEOUT_CONFIG_KEY).toBe('ask_user_timeout_ms');
+    expect(ASK_USER_MAX_TIMEOUT_MS).toBe(604_800_000);
+    expect(ASK_USER_MAX_TIMEOUT_MS).toBeLessThan(2 ** 31 - 1);
   });
 
   it('QuestionCardSpec 多题形状（single + multiple + 自定义选项）', () => {

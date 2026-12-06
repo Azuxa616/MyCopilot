@@ -1,17 +1,23 @@
 // AgentTimeline.test.tsx — Tests for AgentTimeline (过程时间线渲染).
 
-import { describe, it, expect, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { fireEvent, screen } from '@testing-library/react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import AgentTimeline from './AgentTimeline'
 import type { TimelineEntry } from '../../types/timeline'
+import { useSessionStore } from '../../store/sessionStore'
 
 // PluginCardHost 经 api 拉取插件渲染器；此处 mock 让宿主直接渲染 iframe。
 vi.mock('../../api', () => ({
-  api: { fetchPluginFrontend: vi.fn().mockResolvedValue('<!doctype html><html><body>r</body></html>') },
+  api: {
+    fetchPluginFrontend: vi.fn().mockResolvedValue('<!doctype html><html><body>r</body></html>'),
+    submitQuestionAnswer: vi.fn().mockResolvedValue({ resolved: true }),
+  },
 }))
+
+import { api } from '../../api'
 
 // React 19 requires this flag for act() to work correctly.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -43,6 +49,15 @@ const tool = (overrides: Partial<Extract<TimelineEntry, { kind: 'tool' }>> = {})
 })
 
 describe('AgentTimeline', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useSessionStore.setState({
+      isSending: false,
+      pendingQuestions: {},
+      pendingConfirmation: null,
+    })
+  })
+
   it('renders nothing when entries is empty', () => {
     const { container, unmount } = renderTimeline([])
     expect(container.innerHTML).toBe('')
@@ -173,6 +188,51 @@ describe('AgentTimeline', () => {
     expect(host?.getAttribute('data-plugin-id')).toBe('demo-plugin')
     // 只剩参数区的 <pre>（原始结果文本块不再渲染）
     expect(container.querySelectorAll('pre')).toHaveLength(1)
+    unmount()
+  })
+
+  it('并行多张 ask_user 卡片均保持可交互并可独立提交', async () => {
+    const specA = JSON.stringify({ questions: [{ question: '问题 A', mode: 'single', options: ['A1', 'A2'] }] })
+    const specB = JSON.stringify({ questions: [{ question: '问题 B', mode: 'single', options: ['B1', 'B2'] }] })
+    useSessionStore.setState({
+      isSending: true,
+      pendingQuestions: {
+        'tc-q1': { approvalId: 'app-1', toolCallId: 'tc-q1', messageId: 'm1', expiresAt: 0 },
+        'tc-q2': { approvalId: 'app-2', toolCallId: 'tc-q2', messageId: 'm1', expiresAt: 0 },
+      },
+    })
+
+    const { unmount } = renderTimeline([
+      tool({ id: 'tc-q1', name: 'ask_user', status: 'running', args: specA }),
+      tool({ id: 'tc-q2', name: 'ask_user', status: 'running', args: specB }),
+    ], true)
+
+    // 两张卡片均处于 interactive 态，均可点击选项并提交
+    expect(screen.getAllByRole('button', { name: '提交回答' })).toHaveLength(2)
+
+    fireEvent.click(screen.getByText('A1').closest('label')!)
+    fireEvent.click(screen.getAllByRole('button', { name: '提交回答' })[0]!)
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(api.submitQuestionAnswer).toHaveBeenCalledWith('app-1', {
+      status: 'answered',
+      answers: [{ index: 0, status: 'answered', selections: ['A1'] }],
+    })
+    // 第二张卡片仍保留在 pendingQuestions 中
+    expect(useSessionStore.getState().pendingQuestions['tc-q2']).toBeDefined()
+    unmount()
+  })
+
+  it('非活跃流下未结算的 running ask_user 条目呈 stale 失效态而非永久旋转骨架', () => {
+    const spec = JSON.stringify({ questions: [{ question: '问题 A', mode: 'single', options: ['A1', 'A2'] }] })
+    useSessionStore.setState({ isSending: false, pendingQuestions: {} })
+    const { container, unmount } = renderTimeline([
+      tool({ id: 'tc-stale', name: 'ask_user', status: 'running', args: spec }),
+    ], true)
+    expect(container.textContent).toContain('该提问未获得回答')
+    expect(container.textContent).not.toContain('正在生成问题卡片')
     unmount()
   })
 })

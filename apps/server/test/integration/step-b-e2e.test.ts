@@ -77,9 +77,10 @@ vi.mock('../../src/tools/confirmation.js', () => ({
   requestToolApproval: vi.fn(),
 }));
 
-// 5b. Tool approval repo — worker 启动时清理过期审批记录。
+// 5b. Tool approval repo — worker 启动时清理过期与遗留 pending 审批记录。
 vi.mock('../../src/repo/tool-approval.js', () => ({
   expirePendingToolApprovals: vi.fn(),
+  cancelAllPendingToolApprovals: vi.fn(),
 }));
 
 // 6. Job repo — full mock of every function the worker / tests touch.

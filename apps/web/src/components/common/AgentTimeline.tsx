@@ -95,49 +95,61 @@ function truncateResult(result: string): string {
   return result.length > 2000 ? `${result.slice(0, 2000)}\n…（结果已截断）` : result
 }
 
-/** ask_user 条目：以工具参数为卡片数据源，审批状态决定能否交互。 */
-function AskUserEntry({ entry }: { entry: Extract<TimelineEntry, { kind: 'tool' }> }) {
+/** ask_user 条目：以工具参数为卡片数据源，按 toolCallId 映射各自独立挂起态。 */
+function AskUserEntry({ entry, live }: { entry: Extract<TimelineEntry, { kind: 'tool' }>; live: boolean }) {
   const spec = parseQuestionCardSpec(entry.args)
   const answer = parseQuestionCardAnswer(entry.result)
-  const pendingQuestion = useSessionStore((s) => s.pendingQuestion)
+  const pendingQuestion = useSessionStore((s) => s.pendingQuestions[entry.id] ?? null)
+  const isSending = useSessionStore((s) => s.isSending)
   const submitQuestionAnswer = useSessionStore((s) => s.submitQuestionAnswer)
   const [submitting, setSubmitting] = useState(false)
 
   if (!spec) return <ToolEntry entry={entry} live={false} />
 
-  const pending = pendingQuestion?.toolCallId === entry.id
   const state: QuestionCardState = answer
     ? answer.status
     : submitting
       ? 'submitting'
-      : pending
+      : pendingQuestion
         ? 'interactive'
-        : entry.status === 'running'
+        : live && isSending && entry.status === 'running'
           ? 'generating'
           : 'stale'
 
+  const handleActionError = (err: unknown, fallbackMsg: string): void => {
+    const status =
+      typeof err === 'object' && err !== null
+        ? ((err as { status?: unknown }).status ?? (err as { code?: unknown }).code)
+        : undefined
+    if (status === 404) {
+      showMessageAlert.warning('该提问已过期或已失效')
+    } else {
+      showMessageAlert.error(fallbackMsg)
+    }
+  }
+
   const submit = async (payload: { status: 'answered'; answers: Parameters<typeof submitQuestionAnswer>[1]['answers'] }) => {
-    if (!pending) return
+    if (!pendingQuestion) return
     setSubmitting(true)
     try {
       await submitQuestionAnswer(pendingQuestion.approvalId, payload)
-    } catch {
-      showMessageAlert.error('提交回答失败，请重试')
+    } catch (err) {
+      handleActionError(err, '提交回答失败，请重试')
     } finally {
       setSubmitting(false)
     }
   }
 
   const skip = async () => {
-    if (!pending) return
+    if (!pendingQuestion) return
     setSubmitting(true)
     try {
       await submitQuestionAnswer(pendingQuestion.approvalId, {
         status: 'skipped',
         answers: spec.questions.map((_, index) => ({ index, status: 'skipped', selections: [] })),
       })
-    } catch {
-      showMessageAlert.error('跳过提问失败，请重试')
+    } catch (err) {
+      handleActionError(err, '跳过提问失败，请重试')
     } finally {
       setSubmitting(false)
     }
@@ -148,7 +160,7 @@ function AskUserEntry({ entry }: { entry: Extract<TimelineEntry, { kind: 'tool' 
       spec={spec}
       answer={answer}
       state={state}
-      expiresAt={pending ? pendingQuestion.expiresAt : 0}
+      expiresAt={pendingQuestion ? pendingQuestion.expiresAt : 0}
       submitting={submitting}
       onSubmit={(payload) => { void submit(payload) }}
       onSkip={() => { void skip() }}
@@ -256,7 +268,7 @@ export default function AgentTimeline({ entries, live = false }: AgentTimelinePr
             return <LeadEntry key={entry.id} entry={entry} />
           case 'tool':
             return entry.name === 'ask_user'
-              ? <AskUserEntry key={entry.id} entry={entry} />
+              ? <AskUserEntry key={entry.id} entry={entry} live={live} />
               : <ToolEntry key={entry.id} entry={entry} live={live} />
         }
       })}

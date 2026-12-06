@@ -64,8 +64,8 @@ export interface SessionStore {
      * When non-null, the ToolConfirmationDialog is shown.
      */
     pendingConfirmation: ConfirmationEventData | null;
-    /** 当前等待用户作答的 ask_user 提问（问答卡片）；null = 无。 */
-    pendingQuestion: PendingQuestion | null;
+    /** 当前等待用户作答的 ask_user 提问映射（按 toolCallId 索引，支持并行多卡）。 */
+    pendingQuestions: Record<string, PendingQuestion>;
     /** 当前 Agent 状态机状态（初始 idle；终态侧边状态为 error / cancelled）。 */
     agentState: AgentState;
     /** 当前轮工具调用进度（T13 渲染用；终态触发时清空）。 */
@@ -112,13 +112,13 @@ export interface SessionStore {
     cancelStream: () => void;
     /** Resolve a pending tool confirmation (user clicked allow/deny). */
     resolveConfirmation: (approvalId: string, approved: boolean) => Promise<void>;
-    /** 提交 ask_user 问答卡片的回答（整卡一次提交），成功后清除 pendingQuestion。 */
+    /** 提交 ask_user 问答卡片的回答（整卡一次提交），成功或 404 失效时清除对应条目。 */
     submitQuestionAnswer: (
         approvalId: string,
         answer: { status: 'answered' | 'skipped'; answers: QuestionAnswerEntry[] },
     ) => Promise<void>;
     /** 刷新恢复：还原 pending 提问/确认并重连会话事件流（SSE 重放缓冲帧）。 */
-    restoreSessionLiveState: (sessionId: string) => Promise<void>;
+    restoreSessionLiveState: (sessionId: string, signal?: AbortSignal) => Promise<void>;
 }
 
 export const useSessionStore = create<SessionStore>()((set, get) => {
@@ -145,10 +145,26 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
      * 多轮拼接的全文（"好的，我来调用…好的，我再调用…"）。
      * 幂等：消息一旦离开 sending 状态，findSendingAssistantId 即不再命中。
      */
+    const finalizeRunningTimeline = (sessionId: string, asError: boolean): void => {
+        const messages = get().messagesCache[sessionId] || [];
+        const sendingId = findSendingAssistantId(messages);
+        if (!sendingId) return;
+        const msg = messages.find((m) => m.id === sendingId) as MessageWithTimeline | undefined;
+        if (!msg?.timeline?.some((e) => e.kind === 'tool' && e.status === 'running')) return;
+        get().updateMessage(sessionId, sendingId, {
+            timeline: msg.timeline.map((e) =>
+                e.kind === 'tool' && e.status === 'running'
+                    ? { ...e, status: asError ? 'error' : 'done' as const, endedAt: e.endedAt ?? Date.now() }
+                    : e,
+            ),
+        });
+    };
+
     const markSendingAssistantAborted = (sessionId: string): void => {
         const messages = get().messagesCache[sessionId] || [];
         const sendingId = findSendingAssistantId(messages);
         if (sendingId) {
+            finalizeRunningTimeline(sessionId, false);
             get().updateMessage(sessionId, sendingId, { status: 'aborted' });
         }
     };
@@ -171,7 +187,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
         pendingModelId: null,
         activeJobId: null,
         pendingConfirmation: null,
-        pendingQuestion: null,
+        pendingQuestions: {},
         agentState: 'idle',
         activeToolCalls: [],
 
@@ -239,10 +255,12 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
             set((state) => {
                 const newCache = { ...state.messagesCache };
                 delete newCache[id];
+                const clearingActive = state.currentSession?.id === id || state.selectedSessionId === id;
                 return {
                     sessionSummaries: state.sessionSummaries.filter(s => s.id !== id),
                     messagesCache: newCache,
                     currentSession: state.currentSession?.id === id ? null : state.currentSession,
+                    ...(clearingActive ? { pendingQuestions: {}, pendingConfirmation: null } : {}),
                 };
             });
         },
@@ -250,14 +268,23 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
         // Set selected session (triggers message loading)
         setSelectedSessionId: (id: string) => {
             if (!id) {
-                set({ selectedSessionId: '', currentSession: null });
+                set({
+                    selectedSessionId: '',
+                    currentSession: null,
+                    pendingQuestions: {},
+                    pendingConfirmation: null,
+                });
                 return;
             }
 
             // Skip sentinel — handled by enterNewSession
             if (id === NEW_SESSION_SENTINEL) return;
 
-            set({ selectedSessionId: id });
+            const switching = get().selectedSessionId !== id;
+            set({
+                selectedSessionId: id,
+                ...(switching ? { pendingQuestions: {}, pendingConfirmation: null } : {}),
+            });
 
             const state = get();
             const summary = state.sessionSummaries.find(s => s.id === id);
@@ -277,6 +304,8 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
             set({
                 selectedSessionId: NEW_SESSION_SENTINEL,
                 currentSession: null,
+                pendingQuestions: {},
+                pendingConfirmation: null,
             });
         },
 
@@ -447,6 +476,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 if (findSendingAssistantId(leftoverMessages)) {
                     transition('stream_aborted');
                     markSendingAssistantAborted(realSessionId);
+                    set({ pendingQuestions: {}, pendingConfirmation: null });
                 }
             } catch (error) {
                 if (abortController.signal.aborted) {
@@ -454,6 +484,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                     // optimistic user 消息（回归修复：修复前直接 return，
                     // 占位消息永远停留在 sending）。
                     markSendingAssistantAborted(realSessionId);
+                    set({ pendingQuestions: {}, pendingConfirmation: null });
                     const cachedUser = get().messagesCache[realSessionId]?.find(
                         (message) => message.id === userMessage.id,
                     );
@@ -464,6 +495,8 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 }
                 // 流建立失败或 SSE 解析抛错：与 onError 一致进入 error 终态
                 transition('stream_error');
+                finalizeRunningTimeline(realSessionId, true);
+                set({ pendingQuestions: {}, pendingConfirmation: null });
                 console.error('Send message failed:', error);
                 const cachedUserMessage = get().messagesCache[realSessionId]?.find(
                     (message) => message.id === userMessage.id,
@@ -476,7 +509,9 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 }
                 throw error;
             } finally {
-                set({ isSending: false, abortController: null });
+                if (get().abortController === abortController) {
+                    set({ isSending: false, abortController: null });
+                }
             }
         },
 
@@ -494,7 +529,12 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 }
                 // Also notify server
                 api.stopStream(selectedSessionId).catch(() => {});
-                set({ abortController: null, isSending: false });
+                set({
+                    abortController: null,
+                    isSending: false,
+                    pendingQuestions: {},
+                    pendingConfirmation: null,
+                });
             }
         },
 
@@ -509,63 +549,133 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
             }
         },
 
-        // 提交 ask_user 问答卡片（整卡一次提交）。成功后清除 pendingQuestion，
-        // 后续 tool_result 事件把 QuestionCardAnswer 回填进时间线（已答态）。
-        // 失败时保留挂起态，由调用方（QuestionCard）反馈错误。
+        // 提交 ask_user 问答卡片（整卡一次提交）。成功后清除对应 toolCallId 挂起项；
+        // 若命中 404（审批已过期或服务端已重启结算），立即清除挂起态并锁定卡片以防继续交互；
+        // 其余瞬时错误保留挂起态以便用户重试。
         submitQuestionAnswer: async (approvalId, answer) => {
-            await api.submitQuestionAnswer(approvalId, answer);
-            if (get().pendingQuestion?.approvalId === approvalId) {
-                set({ pendingQuestion: null });
+            const findToolCallId = (): string | undefined =>
+                Object.values(get().pendingQuestions).find((q) => q.approvalId === approvalId)?.toolCallId;
+            const removePending = (toolCallId: string | undefined): void => {
+                if (!toolCallId) return;
+                set((state) => {
+                    if (!(toolCallId in state.pendingQuestions)) return {};
+                    const next = { ...state.pendingQuestions };
+                    delete next[toolCallId];
+                    return { pendingQuestions: next };
+                });
+            };
+            try {
+                await api.submitQuestionAnswer(approvalId, answer);
+                removePending(findToolCallId());
+            } catch (error) {
+                const status =
+                    typeof error === 'object' && error !== null
+                        ? ((error as { status?: unknown }).status ?? (error as { code?: unknown }).code)
+                        : undefined;
+                if (status === 404) {
+                    const toolCallId = findToolCallId();
+                    removePending(toolCallId);
+                    const activeSessionId = get().currentSession?.id || get().selectedSessionId;
+                    if (toolCallId && activeSessionId) {
+                        const messages = get().messagesCache[activeSessionId] || [];
+                        const ownerMsg = messages.find((m) =>
+                            (m as MessageWithTimeline).timeline?.some(
+                                (e) => e.kind === 'tool' && e.id === toolCallId && e.status === 'running',
+                            ),
+                        ) as MessageWithTimeline | undefined;
+                        if (ownerMsg?.timeline) {
+                            get().updateMessage(activeSessionId, ownerMsg.id, {
+                                timeline: ownerMsg.timeline.map((e) =>
+                                    e.kind === 'tool' && e.id === toolCallId && e.status === 'running'
+                                        ? { ...e, status: 'done' as const, endedAt: e.endedAt ?? Date.now() }
+                                        : e,
+                                ),
+                            });
+                        }
+                    }
+                }
+                throw error;
             }
         },
 
         // 刷新恢复：还原 pending 提问/确认；若有挂起项则重连会话事件流，
         // 重放缓冲帧后接续直播（终止事件后服务端关闭连接）。
-        restoreSessionLiveState: async (sessionId) => {
+        restoreSessionLiveState: async (sessionId, signal) => {
+            const hasLiveStream = (): boolean => {
+                const state = get();
+                return state.isSending && state.abortController !== null;
+            };
+            const isStaleTarget = (): boolean => {
+                if (signal?.aborted) return true;
+                const activeId = get().currentSession?.id || get().selectedSessionId;
+                return Boolean(activeId && activeId !== NEW_SESSION_SENTINEL && activeId !== sessionId);
+            };
+            if (isStaleTarget() || hasLiveStream()) return;
+
+            let controller: AbortController | null = null;
+            let onExternalAbort: (() => void) | undefined;
             try {
                 // messageId 解析与占位幂等依赖消息缓存。
                 if (!get().messagesCache[sessionId]) {
                     await get().loadSessionMessages(sessionId);
                 }
+                if (isStaleTarget() || hasLiveStream()) return;
+
                 const approvals = await api.fetchPendingApprovals(sessionId);
+                if (isStaleTarget() || hasLiveStream()) return;
                 if (approvals.length === 0) return;
 
                 const messages = get().messagesCache[sessionId] || [];
+                const nextPendingQuestions: Record<string, PendingQuestion> = {};
+                let nextPendingConfirmation: ConfirmationEventData | null = null;
                 for (const approval of approvals) {
                     const messageId =
                         findMessageIdByToolCall(messages, approval.toolCallId) ?? '';
                     if (approval.toolName === 'ask_user') {
-                        set({
-                            pendingQuestion: {
-                                approvalId: approval.approvalId,
-                                toolCallId: approval.toolCallId,
-                                messageId,
-                                expiresAt: approval.expiresAt,
-                            },
-                        });
+                        nextPendingQuestions[approval.toolCallId] = {
+                            approvalId: approval.approvalId,
+                            toolCallId: approval.toolCallId,
+                            messageId,
+                            expiresAt: approval.expiresAt,
+                        };
                     } else {
-                        set({
-                            pendingConfirmation: {
-                                approvalId: approval.approvalId,
-                                messageId,
-                                toolCallId: approval.toolCallId,
-                                toolName: approval.toolName,
-                                arguments: approval.arguments,
-                                resourceScope: '',
-                                source: approval.source,
-                                sourceMcpId: approval.sourceMcpId,
-                                safetyLevel: approval.safetyLevel,
-                                expiresAt: approval.expiresAt,
-                            },
-                        });
+                        nextPendingConfirmation = {
+                            approvalId: approval.approvalId,
+                            messageId,
+                            toolCallId: approval.toolCallId,
+                            toolName: approval.toolName,
+                            arguments: approval.arguments,
+                            resourceScope: '',
+                            source: approval.source,
+                            sourceMcpId: approval.sourceMcpId,
+                            safetyLevel: approval.safetyLevel,
+                            expiresAt: approval.expiresAt,
+                        };
                     }
                 }
+                set((state) => ({
+                    pendingQuestions: { ...state.pendingQuestions, ...nextPendingQuestions },
+                    ...(nextPendingConfirmation !== null
+                        ? { pendingConfirmation: nextPendingConfirmation }
+                        : {}),
+                }));
 
                 // 重连事件流：重放缓冲帧（placeholder/tool_call_*/confirmation_required…）
                 // 后接续直播；idle 事件被解析器忽略，流自然结束即无活动 Run。
-                const response = await api.attachSessionEvents(sessionId);
-                if (!response.body) return;
-                const controller = new AbortController();
+                const response = signal
+                    ? await api.attachSessionEvents(sessionId, signal)
+                    : await api.attachSessionEvents(sessionId);
+                if (!response.body || isStaleTarget() || hasLiveStream()) return;
+
+                controller = new AbortController();
+                if (signal) {
+                    onExternalAbort = () => controller?.abort();
+                    if (signal.aborted) {
+                        controller.abort();
+                    } else {
+                        signal.addEventListener('abort', onExternalAbort, { once: true });
+                    }
+                }
                 set({ abortController: controller, isSending: true });
                 await parseSSEStream({
                     stream: response.body,
@@ -577,11 +687,20 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 if (findSendingAssistantId(leftoverMessages)) {
                     transition('stream_aborted');
                     markSendingAssistantAborted(sessionId);
+                    set({ pendingQuestions: {}, pendingConfirmation: null });
                 }
             } catch (error) {
-                console.error('Failed to restore session live state:', error);
+                if (!signal?.aborted && !controller?.signal.aborted) {
+                    console.error('Failed to restore session live state:', error);
+                }
             } finally {
-                set({ isSending: false, abortController: null });
+                if (signal && onExternalAbort) {
+                    signal.removeEventListener('abort', onExternalAbort);
+                }
+                // 仅在本次重连流仍持有当前 abortController 时清理，绝不误清主 sendMessage 流。
+                if (controller !== null && get().abortController === controller) {
+                    set({ isSending: false, abortController: null });
+                }
             }
         },
     };

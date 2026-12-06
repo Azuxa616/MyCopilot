@@ -134,9 +134,18 @@ export function expirePendingToolApprovals(): number {
   return getDb()
     .prepare(
       `UPDATE tool_approvals SET state = 'expired', updated_at = ?
-       WHERE state = 'pending' AND expires_at <= ?`,
+       WHERE state = 'pending' AND expires_at > 0 AND expires_at <= ?`,
     )
     .run(timestamp, timestamp).changes;
+}
+
+export function cancelAllPendingToolApprovals(): number {
+  return getDb()
+    .prepare(
+      `UPDATE tool_approvals SET state = 'cancelled', updated_at = ?
+       WHERE state = 'pending'`,
+    )
+    .run(now()).changes;
 }
 
 export function cancelSessionToolApprovals(sessionId: string): number {

@@ -56,6 +56,4 @@ export type TimelineEntry =
  */
 export interface MessageWithTimeline extends Message {
   timeline?: TimelineEntry[];
-  /** true 表示本地 live 占位消息（已带过程时间线，重建时不再套 lead/条目）。 */
-  isLocal?: boolean;
 }

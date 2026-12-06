@@ -108,6 +108,10 @@ function parseQuestion(value: unknown, index: number): QuestionCardQuestion {
   if (customOptionLabel !== undefined && (typeof customOptionLabel !== 'string' || customOptionLabel.trim().length === 0 || customOptionLabel.length > QUESTION_CARD_LIMITS.maxCustomLabelChars)) {
     throw new Error(`第 ${index + 1} 题 customOptionLabel 必须非空且不超过 ${QUESTION_CARD_LIMITS.maxCustomLabelChars} 字符。`);
   }
+  const effectiveCustomLabel = (customOptionLabel as string | undefined) ?? '其他';
+  if (allowCustomOption === true && (options as string[]).includes(effectiveCustomLabel)) {
+    throw new Error(`第 ${index + 1} 题自定义选项文案「${effectiveCustomLabel}」不能与 options 重复。`);
+  }
   return {
     question: text,
     ...(description === undefined ? {} : { description }),

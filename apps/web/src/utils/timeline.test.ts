@@ -57,10 +57,10 @@ describe('attachTimelines', () => {
     expect(out[1]!.content).toBe('最终回答')
   })
 
-  it('live 占位消息（isLocal）重建中间轮 timeline（用于 answer 回填）', () => {
+  it('sending 占位消息重建中间轮 timeline（用于 answer 回填）', () => {
     const input = asTimelineMessages([
       msg({ id: 'u1', role: 'user', content: 'q' }),
-      msg({ id: 'a1', role: 'assistant', content: 'live 占位', status: 'sending', isLocal: true } as Partial<MessageWithTimeline> & Message),
+      msg({ id: 'a1', role: 'assistant', content: '', status: 'sending' }),
       msg({ id: 'a2', role: 'assistant', content: 'lead', toolCalls: [tc('t1', 'x', '{}')] }),
     ])
     const out = attachTimelines(input)
@@ -69,13 +69,13 @@ describe('attachTimelines', () => {
     expect(out[1]!.content).toBe('')
   })
 
-  it('live 占位消息在工具轮之后时，从 tool 消息回填 answer', () => {
+  it('sending 占位消息在工具轮之后时，从 tool 消息回填 answer', () => {
     const answer = JSON.stringify([
       { type: 'text', text: JSON.stringify({ status: 'answered', answers: [{ index: 0, status: 'answered', selections: ['方案 A'] }] }) },
     ]);
     const input = asTimelineMessages([
       msg({ id: 'u1', role: 'user', content: 'q' }),
-      msg({ id: 'term', role: 'assistant', content: '', status: 'sending', createdAt: 1001, isLocal: true } as Partial<MessageWithTimeline> & Message),
+      msg({ id: 'term', role: 'assistant', content: '', status: 'sending', createdAt: 1001 }),
       msg({
         id: 'ask-round', role: 'assistant', content: '先确认选择', createdAt: 1002,
         toolCalls: [tc('call-ask-1', 'ask_user', '{"questions":[{"question":"选择数据库","mode":"single","options":["A","B"]}]}')],

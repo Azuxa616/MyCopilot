@@ -25,7 +25,6 @@ import { showMessageAlert } from '../common/Alert/alertUtils'
 
 export default function ChatShell() {
   const selectedSessionId = useSessionStore((state) => state.selectedSessionId)
-  const setSelectedSessionId = useSessionStore((state) => state.setSelectedSessionId)
   const currentSession = useSessionStore((state) => state.currentSession)
   const messagesCache = useSessionStore((state) => state.messagesCache)
   const isLoadingMessages = useSessionStore((state) => state.isLoadingMessages)
@@ -147,20 +146,17 @@ export default function ChatShell() {
     }
   }, [selectedSessionId, currentSession, loadSessionMessages])
 
-  // 仅 QA/dev：URL ?sid=<sessionId> 直接选中该会话，避免点错会话项。
-  useEffect(() => {
-    if (!import.meta.env.DEV) return
-    const sid = new URLSearchParams(window.location.search).get('sid')
-    if (sid && sid !== selectedSessionId) {
-      setSelectedSessionId(sid)
-    }
-  }, [selectedSessionId, setSelectedSessionId])
-
   // 页面刷新或切换会话：从 pending 审批还原提问/确认，重连本 Run 的事件缓冲。
+  // 仅依赖 currentSession?.id 与 authToken，避免流式创建/更新会话对象引用时误触发重连。
+  const currentSessionId = currentSession?.id
   useEffect(() => {
-    if (!currentSession || !authToken) return
-    void useSessionStore.getState().restoreSessionLiveState(currentSession.id)
-  }, [currentSession, authToken])
+    if (!currentSessionId || !authToken) return
+    const ac = new AbortController()
+    void useSessionStore.getState().restoreSessionLiveState(currentSessionId, ac.signal)
+    return () => {
+      ac.abort()
+    }
+  }, [currentSessionId, authToken])
 
   // When the background job reaches a terminal state, refresh the session's
   // messages from the server and clear the active job id. The cache is dropped
@@ -207,11 +203,6 @@ export default function ChatShell() {
       {/* Model selector bar */}
       <div className="shrink-0 px-4 py-2 border-b border-border-base bg-bg-elevated flex items-center gap-3">
         <span className="text-sm text-text-secondary shrink-0">模型</span>
-        {import.meta.env.DEV && currentSession?.id && (
-          <span className="text-[10px] text-text-tertiary font-mono ml-2">
-            sid:{currentSession.id.slice(0, 8)}
-          </span>
-        )}
         {isLoadingModels ? (
           <span className="text-sm text-text-tertiary">加载中...</span>
         ) : (
