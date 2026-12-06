@@ -54,6 +54,7 @@ function Harness({ messages }: { messages: Message[] }) {
     const virtualizer = useVirtualizer<HTMLDivElement, Element>({
         count: messages.length,
         getScrollElement: () => containerRef.current,
+        paddingStart: 40,
         estimateSize: () => ITEM_SIZE,
         overscan: 15,
         measureElement: () => ITEM_SIZE,
@@ -112,13 +113,20 @@ describe('MessageList 虚拟滚动渲染契约', () => {
         const virtualizer = virtualizerRef;
         if (!virtualizer) throw new Error('Expected virtualizer instance');
 
-        expect(virtualizer.scrollElement).not.toBeNull();
+        const scrollElement = virtualizer.scrollElement;
+        expect(scrollElement).not.toBeNull();
+        if (!scrollElement) throw new Error('Expected scrollElement');
+        expect(scrollElement.classList.contains('flex')).toBe(false);
+        expect(scrollElement.classList.contains('flex-col')).toBe(false);
+        expect(scrollElement.classList.contains('pt-10')).toBe(false);
 
         const totalSize = virtualizer.getTotalSize();
         const wrapper = Array.from(document.querySelectorAll('div')).find(
             (d) => d.style.height === `${totalSize}px`,
         );
         if (!wrapper) throw new Error('Expected totalSize wrapper');
+        expect(wrapper.classList.contains('w-full')).toBe(true);
+        expect(wrapper.classList.contains('shrink-0')).toBe(true);
         const items = Array.from(wrapper.querySelectorAll('[data-index]'));
         expect(items.length).toBeGreaterThan(0);
         expect(items.every((el) => !el.classList.contains('mb-10'))).toBe(true);

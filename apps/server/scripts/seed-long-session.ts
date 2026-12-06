@@ -183,10 +183,13 @@ const seed = db.transaction(() => {
   return { sessionId, inserted, modelId: model?.id ?? null, removed: oldIds.length };
 });
 
-const result = seed();
-console.log(`[seed] 会话「${SESSION_TITLE}」已写入:`);
-console.log(`  session id : ${result.sessionId}`);
-console.log(`  messages   : ${result.inserted} 条（${ROUNDS} 组问答）`);
-console.log(`  model      : ${result.modelId ?? '(未绑定，页面上手动选一个即可)'}`);
-console.log(`  清理旧会话 : ${result.removed} 个`);
-db.close();
+try {
+  const result = seed();
+  console.log(`[seed] 会话「${SESSION_TITLE}」已写入:`);
+  console.log(`  session id : ${result.sessionId}`);
+  console.log(`  messages   : ${result.inserted} 条（${ROUNDS} 组问答）`);
+  console.log(`  model      : ${result.modelId ?? '(未绑定，页面上手动选一个即可)'}`);
+  console.log(`  清理旧会话 : ${result.removed} 个`);
+} finally {
+  db.close();
+}

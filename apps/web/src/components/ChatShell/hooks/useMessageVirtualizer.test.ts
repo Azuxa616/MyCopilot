@@ -67,13 +67,16 @@ describe('shouldAdjustScrollOnResize', () => {
 });
 
 describe('useMessageVirtualizer', () => {
-    it('配置 overscan 为 15 且 getItemKey 优先命中消息 id（越界回退索引）', () => {
+    it('配置 paddingStart 为 40、overscan 为 15 且 getItemKey 优先命中消息 id（越界回退索引）', () => {
         const messages = makeSampleMessages();
         const containerRef = { current: null };
         const { result } = renderHook(() =>
             useMessageVirtualizer({ messages, containerRef }),
         );
 
+        expect(result.current.options.paddingStart).toBe(40);
+        expect(result.current.getTotalSize()).toBeGreaterThan(40);
+        expect(result.current.measurementsCache[0]?.start).toBe(40);
         expect(result.current.options.overscan).toBe(15);
         expect(result.current.options.getItemKey(0)).toBe('msg-alpha');
         expect(result.current.options.getItemKey(1)).toBe('msg-beta');

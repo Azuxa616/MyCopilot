@@ -55,10 +55,11 @@ export default function MessageList({
   return (
     <div
       ref={containerRef}
-      className="relative flex flex-col w-full overflow-y-auto flex-1 px-20 pt-10"
+      className="relative w-full overflow-y-auto flex-1 px-20"
     >
-      {/* 唯一的可滚动高度来源：totalSize wrapper */}
+      {/* 唯一的可滚动高度来源：totalSize wrapper（禁止 Flex 压缩并撑满宽度） */}
       <div
+        className="relative w-full shrink-0"
         style={{
           height: `${virtualizer.getTotalSize()}px`,
           position: 'relative',

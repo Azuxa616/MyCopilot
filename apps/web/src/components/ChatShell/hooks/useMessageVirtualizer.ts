@@ -42,6 +42,10 @@ export function useMessageVirtualizer({
   const rowVirtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: messages.length,
     getScrollElement: () => containerRef.current,
+    // 顶部留白交由虚拟化器坐标系统一管理（替代滚动容器 CSS pt-10），
+    // 确保 item.start/end、getTotalSize()、scrollToIndex(align: 'end')
+    // 与 shouldAdjustScrollOnResize 的 scrollOffset 保持 1:1 零偏移对齐。
+    paddingStart: 40,
     // 稳定 key：itemSizeCache 以 key 缓存实测高度。默认 key=index 时，
     // 尺寸缓存与消息实体脱钩（跨会话/重排后错位），导致大量无谓的
     // 估算→实测修正与滚动补偿。用消息 id 让重访消息直接命中缓存。
