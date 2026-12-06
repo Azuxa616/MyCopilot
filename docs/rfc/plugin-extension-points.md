@@ -127,7 +127,7 @@ on tool_call(tc):
 
 ### 2. Context Providers
 
-**桥接。** `apps/server/src/prompt/assembler.ts:assembleMessages`。如今
+**桥接。** `apps/server/src/prompt/assembler.ts:assembleMessagesV2`。如今
 assembler 按顺序注入三个 system-message 来源：默认 prompt、skills、先前
 summary。Context Providers 默认在 *skills 之后*增加第四个槽位。
 
@@ -156,7 +156,7 @@ LLM 将要看到的、经过过滤和截断后的切片。输出块按 `priority
 
 **桥接。** `apps/server/src/llm/base.ts` 定义了 `ProviderAdapter`
 （`chatCompletionStream(messages, config, options): AsyncGenerator`）。
-`runner.ts:300` 中的 agent loop 原样消费任何 adapter。
+`runner.ts:292-297` 中的 agent loop 原样消费任何 adapter。
 
 **接口。** 插件提供一个 `LlmProviderFactory.create(config)`，返回一个
 `LlmProviderAdapter`（`llm-providers.d.ts`）。该 adapter 接口与
@@ -274,7 +274,7 @@ bundle 中（不沙箱化），因此建议仅用于 Tier 2。社区 panel 仅�
 ### 7. Lifecycle Hooks
 
 **桥接。** `apps/server/src/agent-loop/runner.ts` 已经把每个运行事件通过
-`onEvent` 回调（`runner.ts:313`、`runner.ts:420`）路由出去。host 增加一个
+`onEvent` 回调（`runner.ts:314`、`runner.ts:473`）路由出去。host 增加一个
 薄薄的 dispatcher，它在调用用户提供的 `onEvent` *之前*，把事件扇出到与对应
 `LifecycleHookEvent` 匹配的、已注册的 `LifecycleHookHandler`。
 
@@ -472,6 +472,6 @@ OpenAI 兼容的本地服务器后面，然后把*该服务器*注册为一个�
   Providers EP 桥接）。
 - `apps/server/src/llm/base.ts` —— `ProviderAdapter` 接口（LLM Providers EP
   桥接）。
-- `apps/server/src/agent-loop/runner.ts:313,420` —— `onEvent` 回调
+- `apps/server/src/agent-loop/runner.ts:314,473` —— `onEvent` 回调
   （Lifecycle Hooks EP 桥接）。
 - `apps/server/src/mcp/manager.ts:26` —— 30 秒的默认 tool-call 超时。

@@ -7,7 +7,10 @@ import {
   renewJobLease,
   failWaitingJobsOnStartup,
 } from '../repo/job.js';
-import { expirePendingToolApprovals } from '../repo/tool-approval.js';
+import {
+  expirePendingToolApprovals,
+  cancelAllPendingToolApprovals,
+} from '../repo/tool-approval.js';
 
 /**
  * Shape of the payload written by `streamMessageHandler` when creating an
@@ -88,6 +91,9 @@ export async function start(): Promise<void> {
 
   failWaitingJobsOnStartup();
   expirePendingToolApprovals();
+  // 重启后内存中所有 approvalWaiters 已丢失，遗留 pending 行（含无超时与未到期）一律取消，
+  // 防止刷新或重启恢复出无后台 Run 承接的僵尸问答卡片/确认弹窗。
+  cancelAllPendingToolApprovals();
 
   // Reclaim jobs whose lease expired before we crashed — push them
   // back to `pending` so the new worker can pick them up.

@@ -5,10 +5,20 @@ import { join } from 'node:path';
 import type { ToolApproval } from '@my-copilot/shared';
 import { initDatabase, getDb } from '../../db/index.js';
 import { createSession } from '../../repo/session.js';
+import * as config from '../../repo/config.js';
+import {
+  cancelAllPendingToolApprovals,
+  createToolApproval,
+  expirePendingToolApprovals,
+  getToolApproval,
+} from '../../repo/tool-approval.js';
+import { ASK_USER_MAX_TIMEOUT_MS, ASK_USER_TIMEOUT_CONFIG_KEY } from '@my-copilot/shared';
 import {
   requestToolApproval,
+  requestUserQuestion,
   resolveToolApproval,
   getPendingToolApproval,
+  hasActiveApprovalWaiter,
   clearPendingConfirmations,
   isConfirmedThisSession,
   markConfirmedThisSession,
@@ -212,6 +222,41 @@ describe('confirmation store', () => {
     expect(isConfirmedThisSession('sess-1:cache')).toBe(false);
   });
 
+  it('requestUserQuestion waits without a timer by default', async () => {
+    let approvalId = '';
+    const promise = requestUserQuestion({
+      approval: makeApprovalParams({ tool: { ...makeApprovalParams().tool, name: 'ask_user' }, safetyLevel: 'safe' }),
+      onRequired: approval => { approvalId = approval.approvalId; },
+    });
+    await vi.waitFor(() => expect(approvalId).not.toBe(''));
+    expect(getPendingToolApproval(approvalId)?.expiresAt).toBe(0);
+    await vi.advanceTimersByTimeAsync(10_000_000);
+    expect(getPendingToolApproval(approvalId)?.state).toBe('pending');
+    resolveToolApproval(approvalId, true, '{"status":"answered","answers":[]}');
+    expect(await promise).toBe('{"status":"answered","answers":[]}');
+  });
+
+  it('requestUserQuestion resolves the expired payload at the configured timeout', async () => {
+    config.set(ASK_USER_TIMEOUT_CONFIG_KEY, '1000');
+    const promise = requestUserQuestion({
+      approval: makeApprovalParams(),
+      onRequired: () => undefined,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await promise).toBe('{"status":"expired","answers":[]}');
+  });
+
+  it('requestUserQuestion resolves the cancelled payload when aborted', async () => {
+    const controller = new AbortController();
+    const promise = requestUserQuestion({
+      approval: makeApprovalParams(),
+      signal: controller.signal,
+      onRequired: () => undefined,
+    });
+    controller.abort();
+    expect(await promise).toBe('{"status":"cancelled","answers":[]}');
+  });
+
   it('confirmation is isolated per approvalId — one call cannot resolve another', async () => {
     const waitingA = startApproval({ approval: makeApprovalParams({ toolCallId: 'call-x' }) });
     const waitingB = startApproval({ approval: makeApprovalParams({ toolCallId: 'call-y' }) });
@@ -232,5 +277,66 @@ describe('confirmation store', () => {
     resolveToolApproval(waitingB.approvalId, false);
     const approvedB = await waitingB.promise;
     expect(approvedB).toBe(false);
+  });
+
+  it('expirePendingToolApprovals keeps expiresAt=0 pending while expiring overdue rows; cancelAllPendingToolApprovals clears leftovers', () => {
+    vi.setSystemTime(10_000);
+    const noTimeout = createToolApproval({ ...makeApprovalParams({ toolCallId: 'call-no-timeout' }), expiresAt: 0 });
+    const overdue = createToolApproval({ ...makeApprovalParams({ toolCallId: 'call-overdue' }), expiresAt: 9_000 });
+    const future = createToolApproval({ ...makeApprovalParams({ toolCallId: 'call-future' }), expiresAt: 20_000 });
+
+    const expiredCount = expirePendingToolApprovals();
+    expect(expiredCount).toBe(1);
+    expect(getToolApproval(overdue.approvalId)?.state).toBe('expired');
+    expect(getToolApproval(noTimeout.approvalId)?.state).toBe('pending');
+    expect(getToolApproval(future.approvalId)?.state).toBe('pending');
+
+    const cancelledCount = cancelAllPendingToolApprovals();
+    expect(cancelledCount).toBe(2);
+    expect(getToolApproval(noTimeout.approvalId)?.state).toBe('cancelled');
+    expect(getToolApproval(future.approvalId)?.state).toBe('cancelled');
+  });
+
+  it('preserves user answer payload when resolved before async onRequired finishes, and cleans up if onRequired throws', async () => {
+    const answerJson = '{"status":"answered","answers":[{"index":0,"status":"answered","selections":["A"]}]}';
+    const promise = requestUserQuestion({
+      approval: makeApprovalParams({ tool: { ...makeApprovalParams().tool, name: 'ask_user' }, safetyLevel: 'safe' }),
+      onRequired: async (approval) => {
+        expect(hasActiveApprovalWaiter(approval.approvalId)).toBe(true);
+        resolveToolApproval(approval.approvalId, true, answerJson);
+      },
+    });
+    expect(await promise).toBe(answerJson);
+
+    let failedId = '';
+    await expect(
+      requestUserQuestion({
+        approval: makeApprovalParams({ toolCallId: 'call-fail-req' }),
+        onRequired: async (approval) => {
+          failedId = approval.approvalId;
+          throw new Error('SSE write failed');
+        },
+      }),
+    ).rejects.toThrow('SSE write failed');
+    expect(hasActiveApprovalWaiter(failedId)).toBe(false);
+    expect(getToolApproval(failedId)?.state).toBe('cancelled');
+  });
+
+  it('clamps ask_user_timeout_ms above ASK_USER_MAX_TIMEOUT_MS to avoid 32-bit setTimeout overflow', async () => {
+    vi.setSystemTime(1_000_000);
+    config.set(ASK_USER_TIMEOUT_CONFIG_KEY, '3000000000');
+    let approvalId = '';
+    const promise = requestUserQuestion({
+      approval: makeApprovalParams({ tool: { ...makeApprovalParams().tool, name: 'ask_user' }, safetyLevel: 'safe' }),
+      onRequired: (approval) => { approvalId = approval.approvalId; },
+    });
+    await vi.waitFor(() => expect(approvalId).not.toBe(''));
+    expect(getPendingToolApproval(approvalId)?.expiresAt).toBe(1_000_000 + ASK_USER_MAX_TIMEOUT_MS);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getPendingToolApproval(approvalId)?.state).toBe('pending');
+
+    await vi.advanceTimersByTimeAsync(ASK_USER_MAX_TIMEOUT_MS);
+    expect(await promise).toBe('{"status":"expired","answers":[]}');
   });
 });

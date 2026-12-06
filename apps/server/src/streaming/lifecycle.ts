@@ -14,7 +14,18 @@ import { buildSkillInjections } from '../prompt/skill-injections.js';
 import { filterDemoTools } from '../demo/tools.js';
 import { applyVisionLearningLoop } from '../capability/learning.js';
 import { hasImageParts } from '../attachment/resolve.js';
-import { registerStream, unregisterStream } from './registry.js';
+import {
+  registerStream,
+  unregisterStream,
+  appendRunEvent,
+  setRunWaiting,
+  isRunWaiting,
+  type RunEventFrame,
+} from './registry.js';
+import { handleAgentEvent, writeRunResultEvent } from './agent-event.js';
+
+// Agent 事件 → SSE 桥接已抽取至 agent-event.ts；此处为拆分后新增透传导出，供集中引用与测试使用。
+export { handleAgentEvent };
 
 /** Parameters for the stream message handler. */
 export interface StreamMessageParams {
@@ -137,15 +148,33 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
     let fullContent = '';
     let lastFlush = Date.now();
 
-    // Send placeholder event so client can create local message UI
-    await stream.writeSSE({
-      event: 'placeholder',
-      data: JSON.stringify({ msgId: assistantMsg.id }),
-    });
+    /**
+     * 统一出口：每个 SSE 事件先入 registry 缓冲（供重连重放），再写主连接。
+     * 主连接已断开时写失败被吞掉——Run 在等待期豁免下会继续运行，
+     * 事件仍进缓冲、由重连客户端消费。
+     */
+    const writeEvent = async (
+      event: string,
+      data: string,
+    ): Promise<void> => {
+      appendRunEvent(sessionId, { event, data } satisfies RunEventFrame);
+      try {
+        await stream.writeSSE({ event, data });
+      } catch {
+        // 主连接已断开；等待期豁免下 Run 继续，缓冲继续供重连
+      }
+    };
 
-    // Hono-level abort: client disconnected
+    // Send placeholder event so client can create local message UI
+    await writeEvent('placeholder', JSON.stringify({ msgId: assistantMsg.id }));
+
+    // Hono-level abort: client disconnected.
+    // 等待期豁免（问答卡片刷新存活设计）：Run 挂起等用户输入时断连不中止，
+    // 事件留在缓冲供重连；活跃生成期维持原 abort 语义。
     stream.onAbort(() => {
-      ac.abort();
+      if (!isRunWaiting(sessionId)) {
+        ac.abort();
+      }
     });
 
     try {
@@ -166,8 +195,15 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
         adapterConfig,
         abortSignal: ac.signal,
         onEvent: async (event: AgentLoopEvent) => {
+          // 等待期标志先行：事件写入前端前就进入豁免窗口，避免
+          // 「确认事件已发但断连竞态落在标志置位前」的窗口期 abort。
+          if (event.type === 'tool_confirmation_required') {
+            setRunWaiting(sessionId, true, event.approval.approvalId);
+          } else if (event.type === 'tool_confirmation_settled') {
+            setRunWaiting(sessionId, false, event.approval.approvalId);
+          }
           await handleAgentEvent(event, {
-            stream,
+            write: writeEvent,
             assistantMsgId: assistantMsg.id,
             onContent: (text) => {
               fullContent += text;
@@ -200,45 +236,11 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
       }
 
       // Map loop status → terminal SSE event.
-      if (result.status === 'aborted') {
-        try {
-          await stream.writeSSE({
-            event: 'aborted',
-            data: JSON.stringify({
-              messageId: assistantMsg.id,
-              partialContent: result.content,
-            }),
-          });
-        } catch {
-          // stream already closed, ignore
-        }
-      } else if (result.status === 'error') {
-        try {
-          await stream.writeSSE({
-            event: 'error',
-            data: JSON.stringify({
-              code: 'stream_error',
-              message: result.error ?? 'unknown',
-            }),
-          });
-        } catch {
-          // stream already closed, ignore
-        }
-      } else {
-        await stream.writeSSE({
-          event: 'done',
-          data: JSON.stringify({
-            messageId: assistantMsg.id,
-            title,
-            // Authoritative final content from the runner (last iteration's
-            // text only). The client uses this to override the locally-
-            // accumulated SSE deltas, which would otherwise concatenate
-            // text from every agent-loop iteration into the placeholder
-            // message (e.g. "好的，我来调用一下…好的，我再调用一次…").
-            content: result.content,
-          }),
-        });
-      }
+      await writeRunResultEvent(result, {
+        write: writeEvent,
+        assistantMsgId: assistantMsg.id,
+        title,
+      });
     } catch (err) {
       // Errors thrown by runAgentLoop itself (not caught internally).
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -249,18 +251,15 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
       });
       try {
         if (ac.signal.aborted) {
-          await stream.writeSSE({
-            event: 'aborted',
-            data: JSON.stringify({
+          await writeEvent(
+            'aborted',
+            JSON.stringify({
               messageId: assistantMsg.id,
               partialContent: fullContent,
             }),
-          });
+          );
         } else {
-          await stream.writeSSE({
-            event: 'error',
-            data: JSON.stringify({ code: 'stream_error', message: errMsg }),
-          });
+          await writeEvent('error', JSON.stringify({ code: 'stream_error', message: errMsg }));
         }
       } catch {
         // stream already closed, ignore
@@ -269,100 +268,4 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
       unregisterStream(sessionId);
     }
   });
-}
-
-// ---------------------------------------------------------------------------
-// Agent event → SSE bridge
-// ---------------------------------------------------------------------------
-
-interface HandlerDeps {
-  stream: {
-    writeSSE: (evt: { event: string; data: string }) => Promise<void>;
-  };
-  assistantMsgId: string;
-  onContent: (text: string) => void;
-}
-
-/**
- * Translate an AgentLoopEvent into the SSE wire format.
- *
- * Kept as a free function (not a method) so it can be unit-tested in isolation
- * once we add direct tests for the SSE mapping.
- */
-async function handleAgentEvent(
-  event: AgentLoopEvent,
-  deps: HandlerDeps,
-): Promise<void> {
-  switch (event.type) {
-    case 'llm_event': {
-      const e = event.event;
-      if (!e) return;
-
-      if (e.type === 'content') {
-        deps.onContent(e.text);
-        await deps.stream.writeSSE({
-          event: 'delta',
-          data: JSON.stringify({ content: e.text }),
-        });
-      } else if (e.type === 'tool_call_start') {
-        await deps.stream.writeSSE({
-          event: 'tool_call_start',
-          data: JSON.stringify({ messageId: deps.assistantMsgId, index: e.index }),
-        });
-      } else if (e.type === 'tool_call_delta') {
-        await deps.stream.writeSSE({
-          event: 'tool_call_delta',
-          data: JSON.stringify({ messageId: deps.assistantMsgId, ...e }),
-        });
-      } else if (e.type === 'tool_call_done') {
-        await deps.stream.writeSSE({
-          event: 'tool_call_done',
-          data: JSON.stringify({ messageId: deps.assistantMsgId, ...e }),
-        });
-      } else if (e.type === 'reasoning') {
-        await deps.stream.writeSSE({
-          event: 'reasoning',
-          data: JSON.stringify({ text: e.text }),
-        });
-      }
-      // 'finish' events drive loop termination; nothing to forward to the client.
-      break;
-    }
-    case 'tool_result': {
-      if (!event.toolResult) return;
-      await deps.stream.writeSSE({
-        event: 'tool_result',
-        data: JSON.stringify({
-          messageId: deps.assistantMsgId,
-          toolCallId: event.toolResult.callId,
-          result: event.toolResult.result,
-          isError: event.toolResult.isError,
-        }),
-      });
-      break;
-    }
-    case 'tool_confirmation_required': {
-      await deps.stream.writeSSE({
-        event: 'confirmation_required',
-        data: JSON.stringify({
-          approvalId: event.approval.approvalId,
-          messageId: deps.assistantMsgId,
-          toolCallId: event.approval.toolCallId,
-          toolName: event.approval.tool.name,
-          arguments: event.approval.arguments,
-          resourceScope: event.approval.resourceScope,
-          source: event.approval.tool.source,
-          sourceMcpId: event.approval.tool.sourceMcpId,
-          safetyLevel: event.approval.safetyLevel,
-          expiresAt: event.approval.expiresAt,
-        }),
-      });
-      break;
-    }
-    case 'tool_confirmation_settled':
-      break;
-    case 'agent_loop_end':
-      // Terminal — handled in the main flow after runAgentLoop returns.
-      break;
-  }
 }
