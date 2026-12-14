@@ -2,6 +2,8 @@
 
 验证日期: 2026-08-01
 
+归档注记（PR #11）：本文为 2026-08-01 快照，runner.ts 行号已失效；重复调用防护见 `agent-loop/loop-guard.ts`，摘要触发见 `agent-loop/summarize.ts`。
+
 ## 1. "同工具 >3 次防死循环"机制
 
 **假设描述**: 防死循环机制使用硬编码常量 3，计数方式是 per-run 还是 per-session？

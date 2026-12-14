@@ -1,103 +1,48 @@
 // Zustand - Session state management
 import { create } from 'zustand';
-import type { Session, SessionSummary, CreateSessionParams, Message } from '@my-copilot/shared';
+import type { Session, SessionSummary, CreateSessionParams, Message, QuestionAnswerEntry } from '@my-copilot/shared';
 import { api } from '../api';
 import { parseSSEStream, type ConfirmationEventData } from '../utils/streamUtils';
-import type { MessageWithTimeline, TimelineEntry } from '../types/timeline';
+import type { MessageWithTimeline } from '../types/timeline';
+import {
+    transitionAgentState,
+    TERMINAL_AGENT_TRIGGERS,
+    type AgentState,
+    type AgentStateTrigger,
+    type ActiveToolCall,
+    type PendingQuestion,
+} from './agent-state';
+import { findSendingAssistantId } from './session-store-types';
+import { createStreamHandlers } from './stream-handlers';
+
+// 兼容导出：Agent 状态机已拆分至 ./agent-state，此处保持既有导入路径不变。
+export { transitionAgentState } from './agent-state';
+export type {
+    AgentState,
+    AgentStateTrigger,
+    ActiveToolCall,
+    PendingQuestion,
+} from './agent-state';
+// 拆分后自 ./session-store-types 新增导出，供内部模块与测试使用（非既有导入路径）。
+export { toolCallKey } from './session-store-types';
 
 // Sentinel value for a "pending" (not-yet-created) session
 export const NEW_SESSION_SENTINEL = '__new__';
 
 /**
- * Find the last assistant message still in 'sending' state within a session's cache.
- * Returns its id, or undefined if none. Shared by the SSE callbacks in sendMessage.
+ * 根据 toolCallId 在消息缓存中定位宿主 assistant 消息 id。
+ * 依次查消息的 toolCalls[] 与本地时间线条目（刷新恢复路径使用）。
  */
-function findSendingAssistantId(messages: Message[]): string | undefined {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const m = messages[i];
-        if (m.role === 'assistant' && m.status === 'sending') return m.id;
+function findMessageIdByToolCall(messages: Message[], toolCallId: string): string | undefined {
+    for (const m of messages) {
+        if (m.role === 'assistant' && m.toolCalls?.some((c) => c.id === toolCallId)) return m.id;
+        const timeline = (m as MessageWithTimeline).timeline;
+        if (timeline?.some((e) => e.kind === 'tool' && e.id === toolCallId)) return m.id;
     }
     return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Agent 状态机（RFC agent-loop-v2 §7：SSE 事件到 UI 状态的可推导投影）
-// ---------------------------------------------------------------------------
-
-/** 前端 Agent 状态机状态；语义对齐 RFC §7，与后端 RunStatus 不直接共用枚举。 */
-export type AgentState = 'idle' | 'thinking' | 'tool_running' | 'responding' | 'error' | 'cancelled';
-
-/** 驱动状态机的触发事件，与 SSE 流生命周期 1:1。 */
-export type AgentStateTrigger =
-    | 'send'
-    | 'content_delta'
-    | 'tool_call_start'
-    | 'tool_call_done'
-    | 'stream_done'
-    | 'stream_error'
-    | 'stream_aborted';
-
-/** 当前轮单个工具调用的进度（tool_call_start → tool_result），供 UI 渲染。 */
-export interface ActiveToolCall {
-    id: string;
-    name: string;
-    status: 'running' | 'done';
-}
-
-/**
- * 前端本地的 assistant 消息扩展（过程时间线）从 types/timeline.ts 导入；
- * 仅存在于前端消息缓存用于渲染，不持久化、不上行 server（刷新后由
- * utils/timeline.ts 从服务端消息重建，reasoning 除外）。
- */
-
-/**
- * 状态机转移表（RFC agent-loop-v2 §7）。非法前置状态保持不变：
- *
- * | trigger          | 转移                                        |
- * |------------------|---------------------------------------------|
- * | send             | idle → thinking（非 idle 保持）             |
- * | content_delta    | thinking / tool_running → responding        |
- * | tool_call_start  | thinking / responding → tool_running        |
- * | tool_call_done   | 保持（等 content_delta 回 responding）      |
- * | stream_done      | 任意 → idle                                 |
- * | stream_error     | 任意 → error                                |
- * | stream_aborted   | 任意 → cancelled                            |
- */
-export function transitionAgentState(current: AgentState, trigger: AgentStateTrigger): AgentState {
-    switch (trigger) {
-        case 'send':
-            return current === 'idle' ? 'thinking' : current;
-        case 'content_delta':
-            return current === 'thinking' || current === 'tool_running' ? 'responding' : current;
-        case 'tool_call_start':
-            return current === 'thinking' || current === 'responding' ? 'tool_running' : current;
-        case 'tool_call_done':
-            return current;
-        case 'stream_done':
-            return 'idle';
-        case 'stream_error':
-            return 'error';
-        case 'stream_aborted':
-            return 'cancelled';
-    }
-}
-
-/** 终态触发：进入终态的同时清空当前轮 activeToolCalls。 */
-const TERMINAL_AGENT_TRIGGERS: ReadonlyArray<AgentStateTrigger> = [
-    'stream_done',
-    'stream_error',
-    'stream_aborted',
-];
-
-/**
- * tool_call_start 只携带 (messageId, index)，尚无工具调用 id/name；
- * 先用组合键占位，tool_call_done 到达后再替换为服务端真实 id。
- */
-function toolCallKey(messageId: string, index: number): string {
-    return `${messageId}:${index}`;
-}
-
-interface SessionStore {
+export interface SessionStore {
     // State - layered loading architecture
     sessionSummaries: SessionSummary[];
     currentSession: Session | null;
@@ -119,6 +64,8 @@ interface SessionStore {
      * When non-null, the ToolConfirmationDialog is shown.
      */
     pendingConfirmation: ConfirmationEventData | null;
+    /** 当前等待用户作答的 ask_user 提问映射（按 toolCallId 索引，支持并行多卡）。 */
+    pendingQuestions: Record<string, PendingQuestion>;
     /** 当前 Agent 状态机状态（初始 idle；终态侧边状态为 error / cancelled）。 */
     agentState: AgentState;
     /** 当前轮工具调用进度（T13 渲染用；终态触发时清空）。 */
@@ -165,6 +112,13 @@ interface SessionStore {
     cancelStream: () => void;
     /** Resolve a pending tool confirmation (user clicked allow/deny). */
     resolveConfirmation: (approvalId: string, approved: boolean) => Promise<void>;
+    /** 提交 ask_user 问答卡片的回答（整卡一次提交），成功或 404 失效时清除对应条目。 */
+    submitQuestionAnswer: (
+        approvalId: string,
+        answer: { status: 'answered' | 'skipped'; answers: QuestionAnswerEntry[] },
+    ) => Promise<void>;
+    /** 刷新恢复：还原 pending 提问/确认并重连会话事件流（SSE 重放缓冲帧）。 */
+    restoreSessionLiveState: (sessionId: string, signal?: AbortSignal) => Promise<void>;
 }
 
 export const useSessionStore = create<SessionStore>()((set, get) => {
@@ -191,51 +145,34 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
      * 多轮拼接的全文（"好的，我来调用…好的，我再调用…"）。
      * 幂等：消息一旦离开 sending 状态，findSendingAssistantId 即不再命中。
      */
-    const markSendingAssistantAborted = (sessionId: string): void => {
-        const messages = get().messagesCache[sessionId] || [];
-        const sendingId = findSendingAssistantId(messages);
-        if (sendingId) {
-            get().updateMessage(sessionId, sendingId, { status: 'aborted' });
-        }
-    };
-
-    /**
-     * 时间线维护（过程时间线设计的 store 侧核心）：对 sending assistant
-     * 消息的 timeline 字段做函数式更新。所有 SSE 过程回调（reasoning /
-     * delta / tool_call_* / tool_result / 终态收尾）经由这里读写条目。
-     */
-    const updateTimeline = (
-        sessionId: string,
-        fn: (entries: TimelineEntry[]) => TimelineEntry[],
-    ): void => {
+    const finalizeRunningTimeline = (sessionId: string, asError: boolean): void => {
         const messages = get().messagesCache[sessionId] || [];
         const sendingId = findSendingAssistantId(messages);
         if (!sendingId) return;
-        const msg = messages.find((m) => m.id === sendingId) as MessageWithTimeline;
-        get().updateMessage(sessionId, sendingId, { timeline: fn(msg.timeline ?? []) });
-    };
-
-    /** 把最后一个未收尾的 reasoning 条目标记为 done（回答/工具开始时调用）。 */
-    const closeOpenReasoning = (sessionId: string): void => {
-        updateTimeline(sessionId, (entries) => {
-            const last = entries[entries.length - 1];
-            if (last?.kind === 'reasoning' && !last.done) {
-                return [...entries.slice(0, -1), { ...last, done: true }];
-            }
-            return entries;
-        });
-    };
-
-    /** 终态收尾：仍在 running 的工具条目落定（error 终态标 error，其余标 done）。 */
-    const finalizeTimeline = (sessionId: string, asError: boolean): void => {
-        updateTimeline(sessionId, (entries) =>
-            entries.map((e) =>
+        const msg = messages.find((m) => m.id === sendingId) as MessageWithTimeline | undefined;
+        if (!msg?.timeline?.some((e) => e.kind === 'tool' && e.status === 'running')) return;
+        get().updateMessage(sessionId, sendingId, {
+            timeline: msg.timeline.map((e) =>
                 e.kind === 'tool' && e.status === 'running'
                     ? { ...e, status: asError ? 'error' : 'done' as const, endedAt: e.endedAt ?? Date.now() }
                     : e,
             ),
-        );
+        });
     };
+
+    const markSendingAssistantAborted = (sessionId: string): void => {
+        const messages = get().messagesCache[sessionId] || [];
+        const sendingId = findSendingAssistantId(messages);
+        if (sendingId) {
+            finalizeRunningTimeline(sessionId, false);
+            get().updateMessage(sessionId, sendingId, { status: 'aborted' });
+        }
+    };
+
+    /** SSE 回调工厂（实现见 ./stream-handlers）：注入 zustand set/get 与
+     *  store 内的 transition 助手，在线流与刷新恢复重放流共用同一套逻辑。 */
+    const streamHandlers = (sessionId: string) =>
+        createStreamHandlers(sessionId, set, get, transition);
 
     return {
         // Initial state - layered loading architecture
@@ -250,6 +187,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
         pendingModelId: null,
         activeJobId: null,
         pendingConfirmation: null,
+        pendingQuestions: {},
         agentState: 'idle',
         activeToolCalls: [],
 
@@ -317,10 +255,12 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
             set((state) => {
                 const newCache = { ...state.messagesCache };
                 delete newCache[id];
+                const clearingActive = state.currentSession?.id === id || state.selectedSessionId === id;
                 return {
                     sessionSummaries: state.sessionSummaries.filter(s => s.id !== id),
                     messagesCache: newCache,
                     currentSession: state.currentSession?.id === id ? null : state.currentSession,
+                    ...(clearingActive ? { pendingQuestions: {}, pendingConfirmation: null } : {}),
                 };
             });
         },
@@ -328,14 +268,23 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
         // Set selected session (triggers message loading)
         setSelectedSessionId: (id: string) => {
             if (!id) {
-                set({ selectedSessionId: '', currentSession: null });
+                set({
+                    selectedSessionId: '',
+                    currentSession: null,
+                    pendingQuestions: {},
+                    pendingConfirmation: null,
+                });
                 return;
             }
 
             // Skip sentinel — handled by enterNewSession
             if (id === NEW_SESSION_SENTINEL) return;
 
-            set({ selectedSessionId: id });
+            const switching = get().selectedSessionId !== id;
+            set({
+                selectedSessionId: id,
+                ...(switching ? { pendingQuestions: {}, pendingConfirmation: null } : {}),
+            });
 
             const state = get();
             const summary = state.sessionSummaries.find(s => s.id === id);
@@ -355,6 +304,8 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
             set({
                 selectedSessionId: NEW_SESSION_SENTINEL,
                 currentSession: null,
+                pendingQuestions: {},
+                pendingConfirmation: null,
             });
         },
 
@@ -450,7 +401,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
         // If sessionId is the sentinel, lazily create the session first.
         sendMessage: async ({ sessionId, content, assetIds, enforcedSkillIds, referencedSessionIds, attachments }) => {
             transition('send');
-            const { addMessage, updateMessage, updateSessionSummary, createSession, pendingModelId } = get();
+            const { addMessage, updateMessage, createSession, pendingModelId } = get();
 
             // Lazy-create session if needed
             let realSessionId = sessionId;
@@ -512,191 +463,9 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 await parseSSEStream({
                     stream: result.stream,
                     signal: abortController.signal,
-                    onPlaceholder: (msgId) => {
-                        // Create assistant placeholder message with server's msgId
-                        const assistantMessage: Message = {
-                            id: msgId,
-                            sessionId: realSessionId,
-                            role: 'assistant',
-                            content: '',
-                            attachments: [],
-                            status: 'sending',
-                            createdAt: Date.now(),
-                        };
-                        addMessage(realSessionId, assistantMessage);
-                    },
-                    onDelta: (deltaContent) => {
-                        transition('content_delta');
-                        // Find the last assistant message that is still 'sending' and update its content
-                        const messages = get().messagesCache[realSessionId] || [];
-                        const sendingId = findSendingAssistantId(messages);
-                        if (sendingId) {
-                            const lastMsg = messages.find(m => m.id === sendingId)!;
-                            updateMessage(realSessionId, sendingId, { content: lastMsg.content + deltaContent });
-                            // 回答开始 → 收尾 reasoning 条目（"思考中…" → "思考过程"）
-                            closeOpenReasoning(realSessionId);
-                        }
-                    },
-                    // Extended Thinking（RFC §3）：推理增量累积为时间线 reasoning 条目
-                    // （连续 delta 归并进同一条目；回答/工具开始时收尾为 done）。
-                    onReasoning: (reasoningDelta) => {
-                        updateTimeline(realSessionId, (entries) => {
-                            const last = entries[entries.length - 1];
-                            if (last?.kind === 'reasoning' && !last.done) {
-                                return [...entries.slice(0, -1), { ...last, text: last.text + reasoningDelta }];
-                            }
-                            return [...entries, {
-                                kind: 'reasoning',
-                                id: `reason-${Date.now()}-${entries.length}`,
-                                text: reasoningDelta,
-                                done: false,
-                            }];
-                        });
-                    },
-                    // tool_call_* / tool_result 事件：维护时间线条目 + activeToolCalls
-                    // （后者仅驱动 agentState 状态机）并驱动状态机
-                    onToolCallStart: (msgId, index) => {
-                        // 前导文本快照：本轮首个 tool_call_start 时，把气泡中累积的
-                        // 当前轮文本移入时间线 lead 条目并清空气泡——正文只承载最终
-                        // 回答，消灭"思考/前导写进气泡又被 onDone 覆盖删除"的闪动。
-                        const messages = get().messagesCache[realSessionId] || [];
-                        const sendingId = findSendingAssistantId(messages);
-                        if (sendingId) {
-                            const lastMsg = messages.find(m => m.id === sendingId)!;
-                            if (lastMsg.content.trim().length > 0) {
-                                const leadText = lastMsg.content;
-                                closeOpenReasoning(realSessionId);
-                                updateTimeline(realSessionId, (entries) => [...entries, {
-                                    kind: 'lead',
-                                    id: `lead-${Date.now()}-${entries.length}`,
-                                    text: leadText,
-                                }]);
-                                updateMessage(realSessionId, sendingId, { content: '' });
-                            } else {
-                                closeOpenReasoning(realSessionId);
-                            }
-                            // 工具条目（组合键占位，tool_call_done 后换真实 id）
-                            updateTimeline(realSessionId, (entries) => [...entries, {
-                                kind: 'tool',
-                                id: `${msgId}:${index}`,
-                                name: '',
-                                status: 'running',
-                                startedAt: Date.now(),
-                            }]);
-                        }
-                        set((state) => ({
-                            activeToolCalls: [
-                                ...state.activeToolCalls,
-                                { id: toolCallKey(msgId, index), name: '', status: 'running' },
-                            ],
-                            agentState: transitionAgentState(state.agentState, 'tool_call_start'),
-                        }));
-                    },
-                    onToolCallDelta: (msgId, index, _id, name) => {
-                        // 只补全运行中的工具名，不影响状态机
-                        if (name === undefined) return;
-                        if (name) {
-                            updateTimeline(realSessionId, (entries) => entries.map((e) =>
-                                e.kind === 'tool' && e.status === 'running' && !e.name
-                                    ? { ...e, name }
-                                    : e,
-                            ));
-                        }
-                        set((state) => ({
-                            activeToolCalls: state.activeToolCalls.map(call =>
-                                call.id === toolCallKey(msgId, index) && call.status === 'running'
-                                    ? { ...call, name }
-                                    : call
-                            ),
-                        }));
-                    },
-                    onToolCallDone: (msgId, index, id, name, args) => {
-                        // 时间线：组合键 → 真实 id，回填名称与参数（执行仍在进行，
-                        // tool_result 到达才算 done——修复旧 UI 在参数到齐时就打 ✓）
-                        if (args !== undefined) {
-                            updateTimeline(realSessionId, (entries) => entries.map((e) =>
-                                e.kind === 'tool' && e.id === `${msgId}:${index}`
-                                    ? { ...e, id, name, args }
-                                    : e,
-                            ));
-                        }
-                        set((state) => ({
-                            activeToolCalls: state.activeToolCalls.map(call =>
-                                call.id === toolCallKey(msgId, index)
-                                    ? { ...call, id, name, status: 'done' }
-                                    : call
-                            ),
-                            agentState: transitionAgentState(state.agentState, 'tool_call_done'),
-                        }));
-                    },
-                    onToolResult: (_msgId, toolCallId, result, isError) => {
-                        // 工具结果回填：状态 done/error + 结果文本 + 结束时间（耗时）
-                        updateTimeline(realSessionId, (entries) => entries.map((e) =>
-                            e.kind === 'tool' && e.id === toolCallId
-                                ? {
-                                    ...e,
-                                    status: isError ? 'error' : 'done',
-                                    result,
-                                    isError,
-                                    endedAt: Date.now(),
-                                }
-                                : e,
-                        ));
-                        // 工具结果到达时保持 done 状态（幂等）
-                        set((state) => ({
-                            activeToolCalls: state.activeToolCalls.map(call =>
-                                call.id === toolCallId ? { ...call, status: 'done' } : call
-                            ),
-                        }));
-                    },
-                    onDone: (title, content) => {
-                        transition('stream_done');
-                        // Mark the last assistant message as sent
-                        const messages = get().messagesCache[realSessionId] || [];
-                        const sendingId = findSendingAssistantId(messages);
-                        if (sendingId) {
-                            // 终态收尾时间线（running 条目落定），时间线本身保留在消息上
-                            finalizeTimeline(realSessionId, false);
-                            updateMessage(realSessionId, sendingId, {
-                                status: 'sent',
-                                // Override locally-accumulated SSE deltas with the
-                                // authoritative final content from the runner. Without
-                                // this, multi-iteration agent loops (tool call →
-                                // retry → retry) show every iteration's streamed text
-                                // concatenated in the placeholder message.
-                                ...(content !== undefined ? { content } : {}),
-                            });
-                        }
-                        // Update session title if provided
-                        if (title && title !== 'New Session') {
-                            updateSessionSummary(realSessionId, { title });
-                        }
-                    },
-                    onError: (errorMsg) => {
-                        if (abortController.signal.aborted) return;
-                        transition('stream_error');
-                        const messages = get().messagesCache[realSessionId] || [];
-                        const sendingId = findSendingAssistantId(messages);
-                        if (sendingId) {
-                            finalizeTimeline(realSessionId, true);
-                            updateMessage(realSessionId, sendingId, {
-                                status: 'failed',
-                                error: errorMsg,
-                            });
-                        }
-                    },
-                    onAborted: () => {
-                        transition('stream_aborted');
-                        const messages = get().messagesCache[realSessionId] || [];
-                        const sendingId = findSendingAssistantId(messages);
-                        if (sendingId) {
-                            finalizeTimeline(realSessionId, false);
-                            updateMessage(realSessionId, sendingId, { status: 'aborted' });
-                        }
-                    },
-                    onConfirmationRequired: (data) => {
-                        set({ pendingConfirmation: data });
-                    },
+                    // 与刷新恢复路径共用同一套 reducer（问答卡片/确认挂起、
+                    // 时间线维护、状态机转移见 createStreamHandlers）。
+                    ...streamHandlers(realSessionId),
                 });
 
                 // 流已结束但终态回调（onDone/onError/onAborted）一个都没触发：
@@ -707,6 +476,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 if (findSendingAssistantId(leftoverMessages)) {
                     transition('stream_aborted');
                     markSendingAssistantAborted(realSessionId);
+                    set({ pendingQuestions: {}, pendingConfirmation: null });
                 }
             } catch (error) {
                 if (abortController.signal.aborted) {
@@ -714,6 +484,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                     // optimistic user 消息（回归修复：修复前直接 return，
                     // 占位消息永远停留在 sending）。
                     markSendingAssistantAborted(realSessionId);
+                    set({ pendingQuestions: {}, pendingConfirmation: null });
                     const cachedUser = get().messagesCache[realSessionId]?.find(
                         (message) => message.id === userMessage.id,
                     );
@@ -724,6 +495,8 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 }
                 // 流建立失败或 SSE 解析抛错：与 onError 一致进入 error 终态
                 transition('stream_error');
+                finalizeRunningTimeline(realSessionId, true);
+                set({ pendingQuestions: {}, pendingConfirmation: null });
                 console.error('Send message failed:', error);
                 const cachedUserMessage = get().messagesCache[realSessionId]?.find(
                     (message) => message.id === userMessage.id,
@@ -736,7 +509,9 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 }
                 throw error;
             } finally {
-                set({ isSending: false, abortController: null });
+                if (get().abortController === abortController) {
+                    set({ isSending: false, abortController: null });
+                }
             }
         },
 
@@ -754,7 +529,12 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 }
                 // Also notify server
                 api.stopStream(selectedSessionId).catch(() => {});
-                set({ abortController: null, isSending: false });
+                set({
+                    abortController: null,
+                    isSending: false,
+                    pendingQuestions: {},
+                    pendingConfirmation: null,
+                });
             }
         },
 
@@ -766,6 +546,161 @@ export const useSessionStore = create<SessionStore>()((set, get) => {
                 console.error('Failed to resolve tool confirmation:', error);
             } finally {
                 set({ pendingConfirmation: null });
+            }
+        },
+
+        // 提交 ask_user 问答卡片（整卡一次提交）。成功后清除对应 toolCallId 挂起项；
+        // 若命中 404（审批已过期或服务端已重启结算），立即清除挂起态并锁定卡片以防继续交互；
+        // 其余瞬时错误保留挂起态以便用户重试。
+        submitQuestionAnswer: async (approvalId, answer) => {
+            const findToolCallId = (): string | undefined =>
+                Object.values(get().pendingQuestions).find((q) => q.approvalId === approvalId)?.toolCallId;
+            const removePending = (toolCallId: string | undefined): void => {
+                if (!toolCallId) return;
+                set((state) => {
+                    if (!(toolCallId in state.pendingQuestions)) return {};
+                    const next = { ...state.pendingQuestions };
+                    delete next[toolCallId];
+                    return { pendingQuestions: next };
+                });
+            };
+            try {
+                await api.submitQuestionAnswer(approvalId, answer);
+                removePending(findToolCallId());
+            } catch (error) {
+                const status =
+                    typeof error === 'object' && error !== null
+                        ? ((error as { status?: unknown }).status ?? (error as { code?: unknown }).code)
+                        : undefined;
+                if (status === 404) {
+                    const toolCallId = findToolCallId();
+                    removePending(toolCallId);
+                    const activeSessionId = get().currentSession?.id || get().selectedSessionId;
+                    if (toolCallId && activeSessionId) {
+                        const messages = get().messagesCache[activeSessionId] || [];
+                        const ownerMsg = messages.find((m) =>
+                            (m as MessageWithTimeline).timeline?.some(
+                                (e) => e.kind === 'tool' && e.id === toolCallId && e.status === 'running',
+                            ),
+                        ) as MessageWithTimeline | undefined;
+                        if (ownerMsg?.timeline) {
+                            get().updateMessage(activeSessionId, ownerMsg.id, {
+                                timeline: ownerMsg.timeline.map((e) =>
+                                    e.kind === 'tool' && e.id === toolCallId && e.status === 'running'
+                                        ? { ...e, status: 'done' as const, endedAt: e.endedAt ?? Date.now() }
+                                        : e,
+                                ),
+                            });
+                        }
+                    }
+                }
+                throw error;
+            }
+        },
+
+        // 刷新恢复：还原 pending 提问/确认；若有挂起项则重连会话事件流，
+        // 重放缓冲帧后接续直播（终止事件后服务端关闭连接）。
+        restoreSessionLiveState: async (sessionId, signal) => {
+            const hasLiveStream = (): boolean => {
+                const state = get();
+                return state.isSending && state.abortController !== null;
+            };
+            const isStaleTarget = (): boolean => {
+                if (signal?.aborted) return true;
+                const activeId = get().currentSession?.id || get().selectedSessionId;
+                return Boolean(activeId && activeId !== NEW_SESSION_SENTINEL && activeId !== sessionId);
+            };
+            if (isStaleTarget() || hasLiveStream()) return;
+
+            let controller: AbortController | null = null;
+            let onExternalAbort: (() => void) | undefined;
+            try {
+                // messageId 解析与占位幂等依赖消息缓存。
+                if (!get().messagesCache[sessionId]) {
+                    await get().loadSessionMessages(sessionId);
+                }
+                if (isStaleTarget() || hasLiveStream()) return;
+
+                const approvals = await api.fetchPendingApprovals(sessionId);
+                if (isStaleTarget() || hasLiveStream()) return;
+                if (approvals.length === 0) return;
+
+                const messages = get().messagesCache[sessionId] || [];
+                const nextPendingQuestions: Record<string, PendingQuestion> = {};
+                let nextPendingConfirmation: ConfirmationEventData | null = null;
+                for (const approval of approvals) {
+                    const messageId =
+                        findMessageIdByToolCall(messages, approval.toolCallId) ?? '';
+                    if (approval.toolName === 'ask_user') {
+                        nextPendingQuestions[approval.toolCallId] = {
+                            approvalId: approval.approvalId,
+                            toolCallId: approval.toolCallId,
+                            messageId,
+                            expiresAt: approval.expiresAt,
+                        };
+                    } else {
+                        nextPendingConfirmation = {
+                            approvalId: approval.approvalId,
+                            messageId,
+                            toolCallId: approval.toolCallId,
+                            toolName: approval.toolName,
+                            arguments: approval.arguments,
+                            resourceScope: '',
+                            source: approval.source,
+                            sourceMcpId: approval.sourceMcpId,
+                            safetyLevel: approval.safetyLevel,
+                            expiresAt: approval.expiresAt,
+                        };
+                    }
+                }
+                set((state) => ({
+                    pendingQuestions: { ...state.pendingQuestions, ...nextPendingQuestions },
+                    ...(nextPendingConfirmation !== null
+                        ? { pendingConfirmation: nextPendingConfirmation }
+                        : {}),
+                }));
+
+                // 重连事件流：重放缓冲帧（placeholder/tool_call_*/confirmation_required…）
+                // 后接续直播；idle 事件被解析器忽略，流自然结束即无活动 Run。
+                const response = signal
+                    ? await api.attachSessionEvents(sessionId, signal)
+                    : await api.attachSessionEvents(sessionId);
+                if (!response.body || isStaleTarget() || hasLiveStream()) return;
+
+                controller = new AbortController();
+                if (signal) {
+                    onExternalAbort = () => controller?.abort();
+                    if (signal.aborted) {
+                        controller.abort();
+                    } else {
+                        signal.addEventListener('abort', onExternalAbort, { once: true });
+                    }
+                }
+                set({ abortController: controller, isSending: true });
+                await parseSSEStream({
+                    stream: response.body,
+                    signal: controller.signal,
+                    ...streamHandlers(sessionId),
+                });
+                // 重放/直播结束但占位消息仍 sending：服务端异常断流，收尾为 aborted。
+                const leftoverMessages = get().messagesCache[sessionId] || [];
+                if (findSendingAssistantId(leftoverMessages)) {
+                    transition('stream_aborted');
+                    markSendingAssistantAborted(sessionId);
+                    set({ pendingQuestions: {}, pendingConfirmation: null });
+                }
+            } catch (error) {
+                if (!signal?.aborted && !controller?.signal.aborted) {
+                    console.error('Failed to restore session live state:', error);
+                }
+            } finally {
+                if (signal && onExternalAbort) {
+                    signal.removeEventListener('abort', onExternalAbort);
+                }
+                // 仅在本次重连流仍持有当前 abortController 时清理，绝不误清主 sendMessage 流。
+                if (controller !== null && get().abortController === controller) {
+                    set({ isSending: false, abortController: null });
+                }
             }
         },
     };

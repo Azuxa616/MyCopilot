@@ -8,8 +8,8 @@ import type {
   ProviderAdapter,
 } from '../../llm/base.js';
 import {
-  assembleMessages,
   assembleMessagesV2,
+  buildSkillsSection,
   DEFAULT_SYSTEM_PROMPT,
   type AttachmentText,
   type SkillInjection,
@@ -360,59 +360,6 @@ describe('assembleMessagesV2', () => {
     expect(warnSpy).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
-
-  // ===== 与原 assembleMessages 的一致性（RFC C6） =====
-
-  it('与原 assembleMessages 一致：无预算压力时两者 messages 深度相等', async () => {
-    const history: Message[] = [
-      createMessage({ id: '1', role: 'user', content: 'Prior question' }),
-      createMessage({ id: '2', role: 'assistant', content: 'Prior answer' }),
-      createMessage({
-        id: 'a1',
-        role: 'assistant',
-        content: '',
-        toolCalls: [
-          { id: 'call_1', name: 'calc', arguments: '{"x":1}' },
-        ],
-      }),
-      createMessage({
-        id: 't1',
-        role: 'tool',
-        content: '42',
-        toolCallId: 'call_1',
-      }),
-      // 非 sent 状态被两者同等过滤
-      createMessage({
-        id: 'x1',
-        role: 'assistant',
-        content: 'aborted...',
-        status: 'aborted',
-      }),
-    ];
-    const skills: SkillInjection[] = [
-      { name: 'skill-a', description: 'Skill A', triggers: ['a'], body: 'A instructions.', always: false },
-    ];
-    const summary = { text: 'Earlier the user greeted the assistant.' };
-    const attachments: AttachmentText[] = [{ name: 'note.txt', content: 'NOTE' }];
-
-    const v1 = assembleMessages({
-      history,
-      userContent: 'Now',
-      skills,
-      summary,
-      attachments,
-    });
-    const v2 = await assembleMessagesV2({
-      history,
-      userContent: 'Now',
-      skills,
-      summary,
-      attachments,
-    });
-
-    expect(v2.messages).toEqual(v1);
-    expect(v2.degraded).toBe(false);
-  });
 });
 
 describe('assembleMessagesV2 multimodal（图片 parts）', () => {
@@ -557,5 +504,253 @@ describe('assembleMessagesV2 referencedSessions（@会话 第一层）', () => {
     });
     expect(b.messages[b.messages.length - 1]!.content).toBe('x');
     expect(b.messages).toEqual(a.messages);
+  });
+});
+
+describe('buildSkillsSection（渐进披露契约）', () => {
+  it('常规 skill 仅进清单且不泄露 body；always: true 注入全文', () => {
+    const out = buildSkillsSection([
+      {
+        name: 'pdf',
+        description: '处理 PDF',
+        triggers: ['pdf', '文档'],
+        body: 'SECRET-BODY',
+        always: false,
+      },
+      {
+        name: 'persona',
+        description: '简洁风格',
+        body: 'You are terse.',
+        always: true,
+      },
+    ]);
+
+    expect(out).toContain('read_skill');
+    expect(out).toContain('- name: pdf | description: 处理 PDF | triggers: pdf, 文档');
+    expect(out).not.toContain('SECRET-BODY');
+    expect(out).toContain('Always apply these skills:\n\n# Skill: persona\n\nYou are terse.');
+  });
+
+  it('无 description 时回退为（无描述），无 triggers 时省略 triggers 片段', () => {
+    const out = buildSkillsSection([
+      { name: 'no-desc', body: 'Body A' },
+      { name: 'blank-desc', description: '   \t ', triggers: [], body: 'Body B' },
+    ]);
+
+    expect(out).toContain('- name: no-desc | description: （无描述）\n');
+    expect(out).toContain('- name: blank-desc | description: （无描述）');
+    expect(out).not.toContain('triggers:');
+  });
+
+  it('过滤空或纯空白 body，并对 always 正文做 trim（多条以 --- 分隔）', () => {
+    const out = buildSkillsSection([
+      { name: 'empty', body: '', always: false },
+      { name: 'spaces', body: '   \n\t  ', always: true },
+      { name: 'trim-a', body: '\n  Trim A.  \n', always: true },
+      { name: 'trim-b', body: '  Trim B.  ', always: true },
+    ]);
+
+    expect(out).not.toContain('empty');
+    expect(out).not.toContain('spaces');
+    expect(out).toBe(
+      'Always apply these skills:\n\n# Skill: trim-a\n\nTrim A.\n\n---\n\n# Skill: trim-b\n\nTrim B.',
+    );
+    expect(buildSkillsSection([{ name: 'a', body: '' }, { name: 'b', body: ' \n ' }])).toBe('');
+  });
+
+  it('输出顺序确定：清单始终在 always 全文之前，且各自保持输入顺序', () => {
+    const out = buildSkillsSection([
+      { name: 'always-1', body: 'Full-1', always: true },
+      { name: 'reg-1', description: 'R1', body: 'B1', always: false },
+      { name: 'always-2', body: 'Full-2', always: true },
+      { name: 'reg-2', description: 'R2', body: 'B2' },
+    ]);
+
+    const idxReg1 = out.indexOf('- name: reg-1');
+    const idxReg2 = out.indexOf('- name: reg-2');
+    const idxAlwaysHeader = out.indexOf('Always apply these skills:');
+    const idxAlways1 = out.indexOf('# Skill: always-1');
+    const idxAlways2 = out.indexOf('# Skill: always-2');
+
+    expect(idxReg1).toBeGreaterThan(-1);
+    expect(idxReg1).toBeLessThan(idxReg2);
+    expect(idxReg2).toBeLessThan(idxAlwaysHeader);
+    expect(idxAlwaysHeader).toBeLessThan(idxAlways1);
+    expect(idxAlways1).toBeLessThan(idxAlways2);
+  });
+
+  it('assembleMessagesV2 在 skills 为空或全空白 body 时不注入额外 system 消息', async () => {
+    vi.mocked(listMemories).mockReturnValue([]);
+    const emptyRes = await assembleMessagesV2({
+      history: [],
+      userContent: 'Hi',
+      skills: [],
+    });
+    const blankRes = await assembleMessagesV2({
+      history: [],
+      userContent: 'Hi',
+      skills: [{ name: 'blank', body: '  \n\t  ', always: true }],
+    });
+
+    expect(emptyRes.messages).toHaveLength(2);
+    expect(blankRes.messages).toHaveLength(2);
+    expect(blankRes.messages[0]!.content).toBe(DEFAULT_SYSTEM_PROMPT);
+  });
+});
+
+describe('assembleMessagesV2 附件前缀、history 状态过滤与 tool 链契约', () => {
+  beforeEach(() => {
+    vi.mocked(listMemories).mockReset();
+    vi.mocked(listMemories).mockReturnValue([]);
+  });
+
+  it('文本附件按 [附件:name] 顺序拼在 referencedSessions 与 userContent 之前', async () => {
+    const attachments: AttachmentText[] = [
+      { name: 'a.txt', content: 'AAA' },
+      { name: 'b.txt', content: 'BBB' },
+    ];
+    const ctx = await assembleMessagesV2({
+      history: [],
+      userContent: 'Check files',
+      attachments,
+      referencedSessions: '[用户引用了会话《旧会话》的摘要]\n摘要正文',
+    });
+
+    const userMsg = ctx.messages[ctx.messages.length - 1]!;
+    expect(userMsg.role).toBe('user');
+    expect(userMsg.content).toBe(
+      '[附件:a.txt]\nAAA\n[/附件]\n' +
+        '[附件:b.txt]\nBBB\n[/附件]\n' +
+        '[用户引用了会话《旧会话》的摘要]\n摘要正文\n\n' +
+        'Check files',
+    );
+  });
+
+  it('attachments 为空数组或 undefined 时不添加前缀', async () => {
+    const a = await assembleMessagesV2({ history: [], userContent: 'Plain' });
+    const b = await assembleMessagesV2({
+      history: [],
+      userContent: 'Plain',
+      attachments: [],
+    });
+    expect(a.messages[1]!.content).toBe('Plain');
+    expect(b.messages[1]!.content).toBe('Plain');
+  });
+
+  it('history 仅保留 status=sent 消息，排除 aborted / sending / failed（且不计入预算）', async () => {
+    const huge = 'x'.repeat(10_000);
+    const history: Message[] = [
+      createMessage({ id: '1', role: 'user', content: 'Valid-1', status: 'sent' }),
+      createMessage({ id: '2', role: 'assistant', content: `Aborted-${huge}`, status: 'aborted' }),
+      createMessage({ id: '3', role: 'user', content: `Sending-${huge}`, status: 'sending' }),
+      createMessage({ id: '4', role: 'assistant', content: `Failed-${huge}`, status: 'failed' }),
+      createMessage({ id: '5', role: 'assistant', content: 'Valid-2', status: 'sent' }),
+    ];
+
+    const ctx = await assembleMessagesV2({
+      history,
+      userContent: 'Next',
+      totalContextTokens: 8000,
+    });
+
+    expect(ctx.degraded).toBe(false);
+    expect(ctx.messages.map((m) => m.content)).toEqual([
+      DEFAULT_SYSTEM_PROMPT,
+      'Valid-1',
+      'Valid-2',
+      'Next',
+    ]);
+  });
+
+  it('historyToChatMessages 跳过缺 toolCallId 的 tool 消息，透传有效 toolCalls/toolCallId', async () => {
+    const history: Message[] = [
+      createMessage({
+        id: 't-orphan',
+        role: 'tool',
+        content: 'missing-id-output',
+      }),
+      createMessage({
+        id: 't-empty-id',
+        role: 'tool',
+        content: 'empty-id-output',
+        toolCallId: '',
+      }),
+      createMessage({
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'call_1', name: 'get_weather', arguments: '{"city":"BJ"}' }],
+      }),
+      createMessage({
+        id: 't1',
+        role: 'tool',
+        content: '{"temp":20}',
+        toolCallId: 'call_1',
+      }),
+    ];
+
+    const ctx = await assembleMessagesV2({
+      history,
+      userContent: 'Summarize',
+      totalContextTokens: 8000,
+    });
+
+    expect(ctx.messages).toHaveLength(4);
+    expect(ctx.messages[1]).toEqual({
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: 'call_1', name: 'get_weather', arguments: '{"city":"BJ"}' }],
+    });
+    expect(ctx.messages[2]).toEqual({
+      role: 'tool',
+      content: '{"temp":20}',
+      toolCallId: 'call_1',
+    });
+    expect(ctx.messages[3]).toEqual({ role: 'user', content: 'Summarize' });
+  });
+
+  it('一级滑窗截断保留完整 assistant+tool 调用链且不产生孤儿 tool 消息', async () => {
+    // totalContextTokens=10000 → budget.history=3400（截断内部预算=1400），toolOutputs=2800。
+    // 5 条大 user 消息（5 × ~804 ≈ 4020 > 3400）触发一级截断；截断后仅最新链 [a2, t2]（~809 ≤ 1400）保留。
+    const bigUser = 'x'.repeat(3200);
+    const bigTool = 'z'.repeat(3200);
+    const history: Message[] = [
+      createMessage({ id: 'u0', role: 'user', content: `U0-${bigUser}` }),
+      createMessage({ id: 'u1', role: 'user', content: `U1-${bigUser}` }),
+      createMessage({ id: 'u2', role: 'user', content: `U2-${bigUser}` }),
+      createMessage({ id: 'u3', role: 'user', content: `U3-${bigUser}` }),
+      createMessage({ id: 'u4', role: 'user', content: `U4-${bigUser}` }),
+      createMessage({
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'call_old', name: 'search', arguments: '{"q":"old"}' }],
+      }),
+      createMessage({ id: 't1', role: 'tool', content: `R1-${bigTool}`, toolCallId: 'call_old' }),
+      createMessage({
+        id: 'a2',
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'call_new', name: 'search', arguments: '{"q":"new"}' }],
+      }),
+      createMessage({ id: 't2', role: 'tool', content: `R2-${bigTool}`, toolCallId: 'call_new' }),
+    ];
+
+    const ctx = await assembleMessagesV2({
+      history,
+      userContent: 'Final',
+      totalContextTokens: 10_000,
+    });
+
+    expect(ctx.degraded).toBe(false);
+    const toolMsgs = ctx.messages.filter((m) => m.role === 'tool');
+    expect(toolMsgs).toHaveLength(1);
+    expect(toolMsgs[0]!.toolCallId).toBe('call_new');
+    const toolIdx = ctx.messages.indexOf(toolMsgs[0]!);
+    expect(ctx.messages[toolIdx - 1]).toEqual({
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: 'call_new', name: 'search', arguments: '{"q":"new"}' }],
+    });
   });
 });

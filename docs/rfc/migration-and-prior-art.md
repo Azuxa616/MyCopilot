@@ -47,7 +47,7 @@ v2 RFC 集（T2 至 T6）产出了五份设计文档、四个 JSON Schema 系列
 **被 v2 RFC 升级：**
 
 - **Agent Loop** 从 `runner.ts` 中隐式的 `while` 循环升级为 T2 的显式 Run 生命周期状态机、LoopGuard v2、并发工具池和 stop_reason 路由表。v1 的 `AgentLoopStatus`（5 个值）映射到 v2 的 `RunStatus`（8 个值）；参见 T2 的概念映射表。
-- **Context 流水线** 从单一预算的 `truncateHistory` 升级为 T3 的五桶预算、多策略调度、prompt 缓存和跨会话记忆。旧的 `assembleMessages` 签名作为包装器保留。
+- **Context 流水线** 从单一预算的 `truncateHistory` 升级为 T3 的五桶预算、多策略调度、prompt 缓存和跨会话记忆。旧的 `assembleMessages` 签名作为包装器保留（修订注记 PR #11：过渡期已结束，v1 `assembleMessages` 已退役移除，本句归档失效）。
 - **Plugin 概念** —— 2026-06-20 文档中不存在，仅提到独立的 Skill / MCP / Tool —— 由 T4 引入为完整的可分发扩展单元，T5 规定其扩展点，T6 规定其威胁模型。这是 v2 浪潮中最大的单项新增。
 
 **被扩展到新维度：**
@@ -133,7 +133,7 @@ v2 RFC 集（T2 至 T6）产出了五份设计文档、四个 JSON Schema 系列
 
 下面的迁移原则适用于全部六个阶段。
 
-**叠加式，绝不破坏式。** 每个阶段都扩展 v1 接口；没有任何阶段移除它。旧的 `assembleMessages` 签名作为包装器保留（T3 §7）。11 个 SSE 事件被冻结（T2 Non-Goals）。独立的 Skill 加载器和 MCP 管理器继续工作（T4 §1，向后兼容）。一个连接到部分迁移的 v2 server 的 v1 客户端，对于它未选择的任何功能，看到的行为完全一致。
+**叠加式，绝不破坏式。** 每个阶段都扩展 v1 接口；没有任何阶段移除它。旧的 `assembleMessages` 签名作为包装器保留（T3 §7；修订注记 PR #11：过渡期已结束，v1 `assembleMessages` 已退役移除，本句归档失效）。11 个 SSE 事件被冻结（T2 Non-Goals）。独立的 Skill 加载器和 MCP 管理器继续工作（T4 §1，向后兼容）。一个连接到部分迁移的 v2 server 的 v1 客户端，对于它未选择的任何功能，看到的行为完全一致。
 
 **每个阶段都可独立回滚。** 回滚 X.5 不要求回滚 X.3 或 X.4。回滚 X.2 不要求回滚 X.1。这由"契约优先"的落地模式强制保证：每个阶段先发布其类型和 schema（每份 RFC 的 Phase 0），然后在标志位或复现 v1 的默认值背后接通行为。
 

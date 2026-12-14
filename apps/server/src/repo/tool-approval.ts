@@ -107,6 +107,13 @@ export function getToolApproval(approvalId: string): ToolApproval | undefined {
   return row ? rowToApproval(row) : undefined;
 }
 
+export function listPendingToolApprovals(sessionId: string): ToolApproval[] {
+  const rows = getDb()
+    .prepare("SELECT * FROM tool_approvals WHERE session_id = ? AND state = 'pending' ORDER BY created_at")
+    .all(sessionId) as ToolApprovalRow[];
+  return rows.map(rowToApproval);
+}
+
 export function settleToolApproval(
   approvalId: string,
   state: Exclude<ToolApprovalState, 'pending'>,
@@ -127,9 +134,18 @@ export function expirePendingToolApprovals(): number {
   return getDb()
     .prepare(
       `UPDATE tool_approvals SET state = 'expired', updated_at = ?
-       WHERE state = 'pending' AND expires_at <= ?`,
+       WHERE state = 'pending' AND expires_at > 0 AND expires_at <= ?`,
     )
     .run(timestamp, timestamp).changes;
+}
+
+export function cancelAllPendingToolApprovals(): number {
+  return getDb()
+    .prepare(
+      `UPDATE tool_approvals SET state = 'cancelled', updated_at = ?
+       WHERE state = 'pending'`,
+    )
+    .run(now()).changes;
 }
 
 export function cancelSessionToolApprovals(sessionId: string): number {

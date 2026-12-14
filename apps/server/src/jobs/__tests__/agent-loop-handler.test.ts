@@ -51,6 +51,7 @@ vi.mock('../../repo/job.js', () => ({
 }));
 vi.mock('../../repo/tool-approval.js', () => ({
   expirePendingToolApprovals: vi.fn(),
+  cancelAllPendingToolApprovals: vi.fn(),
 }));
 
 import { processJob, registerAgentLoopHandler, clearJobHandlers, stop } from '../worker.js';

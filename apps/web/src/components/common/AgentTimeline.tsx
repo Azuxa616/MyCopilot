@@ -8,20 +8,21 @@
 
 import { useState } from 'react'
 import type { TimelineEntry } from '../../types/timeline'
+import QuestionCard, { parseQuestionCardAnswer, parseQuestionCardSpec } from '../QuestionCard'
+import type { QuestionCardState } from '../QuestionCard'
+import { useSessionStore } from '../../store/sessionStore'
+import IconChevronRight from '../../assets/icon/chevron-right.svg?react'
+import { showMessageAlert } from './Alert/alertUtils'
 import PluginCardHost from '../PluginCardHost'
 import { extractCardPayload } from '../PluginCardHost/parse'
 
 /** 折叠指示箭头（与 ToolCallsBlock 的 chevron 同款，旋转过渡）。 */
 function Chevron({ expanded }: { expanded: boolean }) {
   return (
-    <svg
+    <IconChevronRight
       className={`ml-auto shrink-0 w-3 h-3 text-text-tertiary transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`}
-      viewBox="0 0 12 12"
-      fill="none"
       aria-hidden
-    >
-      <path d="M4 2.5L8 6L4 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    />
   )
 }
 
@@ -92,6 +93,79 @@ function LeadEntry({ entry }: { entry: Extract<TimelineEntry, { kind: 'lead' }> 
 /** 结果展示文本：超过约 2000 字符截断并追加标记。 */
 function truncateResult(result: string): string {
   return result.length > 2000 ? `${result.slice(0, 2000)}\n…（结果已截断）` : result
+}
+
+/** ask_user 条目：以工具参数为卡片数据源，按 toolCallId 映射各自独立挂起态。 */
+function AskUserEntry({ entry, live }: { entry: Extract<TimelineEntry, { kind: 'tool' }>; live: boolean }) {
+  const spec = parseQuestionCardSpec(entry.args)
+  const answer = parseQuestionCardAnswer(entry.result)
+  const pendingQuestion = useSessionStore((s) => s.pendingQuestions[entry.id] ?? null)
+  const isSending = useSessionStore((s) => s.isSending)
+  const submitQuestionAnswer = useSessionStore((s) => s.submitQuestionAnswer)
+  const [submitting, setSubmitting] = useState(false)
+
+  if (!spec) return <ToolEntry entry={entry} live={false} />
+
+  const state: QuestionCardState = answer
+    ? answer.status
+    : submitting
+      ? 'submitting'
+      : pendingQuestion
+        ? 'interactive'
+        : live && isSending && entry.status === 'running'
+          ? 'generating'
+          : 'stale'
+
+  const handleActionError = (err: unknown, fallbackMsg: string): void => {
+    const status =
+      typeof err === 'object' && err !== null
+        ? ((err as { status?: unknown }).status ?? (err as { code?: unknown }).code)
+        : undefined
+    if (status === 404) {
+      showMessageAlert.warning('该提问已过期或已失效')
+    } else {
+      showMessageAlert.error(fallbackMsg)
+    }
+  }
+
+  const submit = async (payload: { status: 'answered'; answers: Parameters<typeof submitQuestionAnswer>[1]['answers'] }) => {
+    if (!pendingQuestion) return
+    setSubmitting(true)
+    try {
+      await submitQuestionAnswer(pendingQuestion.approvalId, payload)
+    } catch (err) {
+      handleActionError(err, '提交回答失败，请重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const skip = async () => {
+    if (!pendingQuestion) return
+    setSubmitting(true)
+    try {
+      await submitQuestionAnswer(pendingQuestion.approvalId, {
+        status: 'skipped',
+        answers: spec.questions.map((_, index) => ({ index, status: 'skipped', selections: [] })),
+      })
+    } catch (err) {
+      handleActionError(err, '跳过提问失败，请重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <QuestionCard
+      spec={spec}
+      answer={answer}
+      state={state}
+      expiresAt={pendingQuestion ? pendingQuestion.expiresAt : 0}
+      submitting={submitting}
+      onSubmit={(payload) => { void submit(payload) }}
+      onSkip={() => { void skip() }}
+    />
+  )
 }
 
 /** tool 条目：可折叠。折叠摘要 = 🔧 + 工具名 + 状态图标 + 耗时；展开 = 参数 + 结果。 */
@@ -193,7 +267,9 @@ export default function AgentTimeline({ entries, live = false }: AgentTimelinePr
           case 'lead':
             return <LeadEntry key={entry.id} entry={entry} />
           case 'tool':
-            return <ToolEntry key={entry.id} entry={entry} live={live} />
+            return entry.name === 'ask_user'
+              ? <AskUserEntry key={entry.id} entry={entry} live={live} />
+              : <ToolEntry key={entry.id} entry={entry} live={live} />
         }
       })}
     </div>

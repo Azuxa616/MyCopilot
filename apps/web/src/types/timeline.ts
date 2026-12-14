@@ -54,4 +54,6 @@ export type TimelineEntry =
  * 前端本地的 assistant 消息扩展（同 reasoningText 的先例：仅存在于
  * messagesCache 用于渲染，不持久化、不上行 server，故不进 shared Message）。
  */
-export type MessageWithTimeline = Message & { timeline?: TimelineEntry[] };
+export interface MessageWithTimeline extends Message {
+  timeline?: TimelineEntry[];
+}

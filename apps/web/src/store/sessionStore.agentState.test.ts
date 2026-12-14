@@ -93,6 +93,8 @@ describe('sessionStore agentState wiring', () => {
       isSending: false,
       abortController: null,
       activeJobId: null,
+      pendingConfirmation: null,
+      pendingQuestions: {},
       agentState: 'idle',
       activeToolCalls: [],
     })
