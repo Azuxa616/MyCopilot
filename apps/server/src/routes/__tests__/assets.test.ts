@@ -116,7 +116,7 @@ describe('assets route', () => {
       expect(res.status).toBe(404);
     });
 
-    it('raw 返回原始字节与 Content-Type', async () => {
+    it('raw 返回原始字节、Content-Type 与 X-Content-Type-Options: nosniff', async () => {
       vi.mocked(getAsset).mockReturnValue(makeAsset());
       vi.mocked(readAssetFile).mockResolvedValue(Buffer.from(PNG_BYTES));
       const app = createTestApp();
@@ -124,8 +124,29 @@ describe('assets route', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('Content-Type')).toBe('image/png');
       expect(res.headers.get('Cache-Control')).toContain('immutable');
+      expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(res.headers.get('Content-Security-Policy')).toBeNull();
+      expect(res.headers.get('Content-Disposition')).toBeNull();
       const buf = Buffer.from(await res.arrayBuffer());
       expect(buf.subarray(0, 4)).toEqual(Buffer.from(PNG_BYTES).subarray(0, 4));
+    });
+
+    it('raw 对 text/html 与 image/svg+xml（含参数）强制返回 sandbox CSP 与 attachment', async () => {
+      const app = createTestApp();
+      for (const mime of [
+        'text/html',
+        'text/html; charset=utf-8',
+        'image/svg+xml',
+        'image/svg+xml; charset=utf-8',
+      ]) {
+        vi.mocked(getAsset).mockReturnValue(makeAsset({ mimeType: mime }));
+        vi.mocked(readAssetFile).mockResolvedValue(Buffer.from('<svg onload="alert(1)"/>'));
+        const res = await app.request('/assets/a1/raw');
+        expect(res.status).toBe(200);
+        expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+        expect(res.headers.get('Content-Security-Policy')).toBe('sandbox');
+        expect(res.headers.get('Content-Disposition')).toBe('attachment');
+      }
     });
 
     it('raw 文件缺失 → 404', async () => {
@@ -134,6 +155,74 @@ describe('assets route', () => {
       const app = createTestApp();
       const res = await app.request('/assets/a1/raw');
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe('GET /assets/:id/visual', () => {
+    it('放行 visual 资产并解包 JSON 信封返回 VisualAssetPayload 与 immutable 缓存头', async () => {
+      vi.mocked(getAsset).mockReturnValue(
+        makeAsset({
+          id: 'vis-1',
+          name: 'demo.visual.json',
+          kind: 'visual',
+          mimeType: 'application/json',
+          source: 'agent',
+          createdAt: 1700000000000,
+        }),
+      );
+      vi.mocked(readAssetFile).mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({
+            title: '排序演示',
+            summary: '冒泡排序步骤',
+            initHeight: 380,
+            html: '<!doctype html><html><body><svg></svg></body></html>',
+            parentAssetId: 'vis-0',
+          }),
+          'utf8',
+        ),
+      );
+      const app = createTestApp();
+      const res = await app.request('/assets/vis-1/visual');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable');
+      const body = (await res.json()) as {
+        code: number;
+        msg: string;
+        data: Record<string, unknown>;
+      };
+      expect(body.code).toBe(200);
+      expect(body.data).toEqual({
+        assetId: 'vis-1',
+        title: '排序演示',
+        summary: '冒泡排序步骤',
+        initHeight: 380,
+        mimeType: 'text/html',
+        html: '<!doctype html><html><body><svg></svg></body></html>',
+        createdAt: 1700000000000,
+        parentAssetId: 'vis-0',
+      });
+    });
+
+    it('非 visual 资产（如 image）或不存在的资产 → 404', async () => {
+      const app = createTestApp();
+      vi.mocked(getAsset).mockReturnValue(makeAsset({ kind: 'image' }));
+      expect((await app.request('/assets/a1/visual')).status).toBe(404);
+
+      vi.mocked(getAsset).mockReturnValue(undefined);
+      expect((await app.request('/assets/nope/visual')).status).toBe(404);
+    });
+
+    it('visual 资产文件缺失 → 404；信封损坏 → 500', async () => {
+      const app = createTestApp();
+      vi.mocked(getAsset).mockReturnValue(
+        makeAsset({ id: 'vis-2', kind: 'visual', mimeType: 'application/json' }),
+      );
+      vi.mocked(readAssetFile).mockRejectedValueOnce(new Error('ENOENT'));
+      expect((await app.request('/assets/vis-2/visual')).status).toBe(404);
+
+      vi.mocked(readAssetFile).mockResolvedValueOnce(Buffer.from('{invalid-json', 'utf8'));
+      expect((await app.request('/assets/vis-2/visual')).status).toBe(500);
     });
   });
 });

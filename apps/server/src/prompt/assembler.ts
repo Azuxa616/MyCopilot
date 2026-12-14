@@ -11,6 +11,7 @@ import type {
   RunContext,
   StrategyName,
   TokenUsage,
+  ToolCall,
 } from '@my-copilot/shared';
 import { applyImagePolicy, resolveWireImages } from '../attachment/resolve.js';
 import { listMemories } from '../repo/memory.js';
@@ -90,7 +91,13 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一个乐于助人的 AI 助手，�
 请求分类：
 - 简单问答：直接回答，不调用任何工具。
 - 信息型请求（用户需要某个知识或数据）：获取必要信息后立即作答。
-- 演示/试用型请求（如"调用一下某工具"）：调用 1-2 次后，展示调用参数与结果摘要并收尾；不要轮换对象重复演示同一流程，除非用户明确要求。`;
+- 演示/试用型请求（如"调用一下某工具"）：调用 1-2 次后，展示调用参数与结果摘要并收尾；不要轮换对象重复演示同一流程，除非用户明确要求。
+
+可视化图解与短动画输出：
+- 知识原理、数据结构、几何/物理过程或机制拆解场景下，若图示或交互短动画能显著提升理解，按需调用 \`render_visual\` 生成自包含 HTML/SVG（优先使用轻量矢量 SVG、CSS 动画或内联交互脚本，适配浅色暖灰蓝主题与 \`--bg\`/\`--fg\`/\`--card\`/\`--border\`/\`--accent\` 变量）。
+- 调用 \`render_visual\` 成功后，必须将工具返回的 \`::visual[<assetId>]\` 锚点单独成行插入正文对应段落之间，实现图文交错；严禁将大段 HTML/SVG 源码直接粘贴到正文回复中。
+- 当用户要求修改已有图解或动画时，先调用 \`read_visual_asset\` 读取原码，再携带 \`parentAssetId\` 调用 \`render_visual\` 生成新版本并嵌入新锚点。
+- 简单问答或不需要图解的场景不要滥用 \`render_visual\`。`;
 
 // ===========================================================================
 // Context Management v2（T7）：assembleMessagesV2 核心装配管线
@@ -142,8 +149,45 @@ export interface AssembleV2Params {
 }
 
 /**
+ * 脱敏压缩发给 LLM 的历史 `render_visual` 工具参数：
+ * 仅在组装模型消息时将超长 `html` 正文替换为轻量占位描述，保留 `title` /
+ * `summary` / `initHeight` / `parentAssetId`，严禁修改原始 DB 消息对象。
+ */
+export function sanitizeToolCallsForModel(toolCalls: ToolCall[]): ToolCall[] {
+  return toolCalls.map((call) => {
+    if (call.name !== 'render_visual') return call;
+    try {
+      const parsed: unknown = JSON.parse(call.arguments);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        if (typeof record.html === 'string') {
+          const htmlBytes = Buffer.byteLength(record.html, 'utf8');
+          const compacted: Record<string, unknown> = {
+            ...record,
+            html: `[omitted ${htmlBytes} bytes of visual HTML; use read_visual_asset to inspect]`,
+          };
+          return { ...call, arguments: JSON.stringify(compacted) };
+        }
+      }
+      return call;
+    } catch {
+      const rawBytes = Buffer.byteLength(call.arguments, 'utf8');
+      if (rawBytes <= 512) return call;
+      return {
+        ...call,
+        arguments: JSON.stringify({
+          omitted: true,
+          originalBytes: rawBytes,
+          note: 'use read_visual_asset to inspect',
+        }),
+      };
+    }
+  });
+}
+
+/**
  * 将 DB Message[] 转换为 ChatMessage[]：tool 消息必须携带 toolCallId，
- * 其余角色透传 toolCalls。
+ * 其余角色透传经脱敏压缩的 toolCalls。
  */
 function historyToChatMessages(messages: Message[]): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -159,7 +203,7 @@ function historyToChatMessages(messages: Message[]): ChatMessage[] {
       out.push({
         role: msg.role,
         content: msg.content,
-        ...(msg.toolCalls ? { toolCalls: msg.toolCalls } : {}),
+        ...(msg.toolCalls ? { toolCalls: sanitizeToolCallsForModel(msg.toolCalls) } : {}),
       });
     }
   }
@@ -397,7 +441,7 @@ export async function assembleMessagesV2(
     const out: ChatMessage = {
       role: msg.role,
       content: msg.content,
-      ...(msg.toolCalls ? { toolCalls: msg.toolCalls } : {}),
+      ...(msg.toolCalls ? { toolCalls: sanitizeToolCallsForModel(msg.toolCalls) } : {}),
     };
     // 历史图片 detail 分级：窗口内 low、窗口外不发送字节（投影已含占位）。
     if (msg.role === 'user' && msg.parts && msg.parts.length > 0) {

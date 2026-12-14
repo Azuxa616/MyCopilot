@@ -14,6 +14,8 @@ import { readSkillExecutor } from './read-skill.js';
 import { webSearchExecutor } from './web-search.js';
 import { readSessionExecutor } from './read-session.js';
 import { askUserExecutor } from './ask-user.js';
+import { renderVisualExecutor } from './render-visual.js';
+import { readVisualAssetExecutor } from './read-visual-asset.js';
 
 export interface BuiltinExecutorRegistration {
   name: string;
@@ -49,6 +51,8 @@ export const builtinExecutors: readonly BuiltinExecutorRegistration[] = [
   { name: 'install_skill', executor: installSkillExecutor },
   { name: 'read_session', executor: readSessionExecutor, advertised: false },
   { name: 'ask_user', executor: askUserExecutor },
+  { name: 'render_visual', executor: renderVisualExecutor },
+  { name: 'read_visual_asset', executor: readVisualAssetExecutor },
   ...e2eTools,
 ];
 
@@ -66,4 +70,6 @@ export { installSkillExecutor } from './install-skill.js';
 export { readSkillExecutor } from './read-skill.js';
 export { readSessionExecutor, appendReadSessionTool } from './read-session.js';
 export { askUserExecutor } from './ask-user.js';
+export { renderVisualExecutor } from './render-visual.js';
+export { readVisualAssetExecutor } from './read-visual-asset.js';
 export { webSearchExecutor, registerWebSearch } from './web-search.js';

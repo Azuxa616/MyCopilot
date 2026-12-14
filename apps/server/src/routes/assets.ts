@@ -6,11 +6,18 @@
  */
 import { Hono } from 'hono';
 import { createHash } from 'node:crypto';
+import type { VisualAssetPayload } from '@my-copilot/shared';
 import { createAsset, getAsset, listRecentAssets } from '../repo/asset.js';
 import { writeAssetFile, readAssetFile } from '../attachment/storage.js';
 import { detectKind } from '../attachment/kind.js';
+import { parseVisualEnvelope } from '../tools/builtins/render-visual.js';
 
 export const assetsApp = new Hono();
+
+function isActiveContentMime(mimeType: string): boolean {
+  const essence = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return essence === 'text/html' || essence === 'image/svg+xml';
+}
 
 function maxAttachmentBytes(): number {
   return (Number(process.env.MAX_ATTACHMENT_SIZE_MB) || 10) * 1024 * 1024;
@@ -59,19 +66,54 @@ assetsApp.get('/:id/meta', (c) => {
   return c.json({ code: 200, msg: 'ok', data: asset });
 });
 
-/** 原始字节流（图片/PDF 预览数据源；资产不可变 → immutable 缓存头）。 */
+/** 原始字节流（图片/PDF 预览数据源；资产不可变 → immutable 缓存头；HTML/SVG 强制沙箱下载防同源脚本执行）。 */
 assetsApp.get('/:id/raw', async (c) => {
   const asset = getAsset(c.req.param('id'));
   if (!asset) return c.json({ code: 404, msg: '资产不存在', data: {} }, 404);
   try {
     const buf = await readAssetFile(asset.id);
-    return new Response(new Uint8Array(buf), {
-      headers: {
-        'Content-Type': asset.mimeType,
-        'Cache-Control': 'private, max-age=31536000, immutable',
-      },
-    });
+    const headers: Record<string, string> = {
+      'Content-Type': asset.mimeType,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (isActiveContentMime(asset.mimeType)) {
+      headers['Content-Security-Policy'] = 'sandbox';
+      headers['Content-Disposition'] = 'attachment';
+    }
+    return new Response(new Uint8Array(buf), { headers });
   } catch {
     return c.json({ code: 404, msg: '资产文件缺失', data: {} }, 404);
   }
+});
+
+/** 可视化图解资产（仅放行 kind === 'visual'，解包 JSON 信封返回 VisualAssetPayload）。 */
+assetsApp.get('/:id/visual', async (c) => {
+  const asset = getAsset(c.req.param('id'));
+  if (!asset || asset.kind !== 'visual') {
+    return c.json({ code: 404, msg: '可视化资产不存在', data: {} }, 404);
+  }
+  let rawText: string;
+  try {
+    const buf = await readAssetFile(asset.id);
+    rawText = buf.toString('utf8');
+  } catch {
+    return c.json({ code: 404, msg: '资产文件缺失', data: {} }, 404);
+  }
+  const envelope = parseVisualEnvelope(rawText);
+  if (!envelope) {
+    return c.json({ code: 500, msg: '可视化资产信封损坏', data: {} }, 500);
+  }
+  const payload: VisualAssetPayload = {
+    assetId: asset.id,
+    title: envelope.title,
+    summary: envelope.summary,
+    initHeight: envelope.initHeight,
+    mimeType: 'text/html',
+    html: envelope.html,
+    createdAt: asset.createdAt,
+    ...(envelope.parentAssetId ? { parentAssetId: envelope.parentAssetId } : {}),
+  };
+  c.header('Cache-Control', 'private, max-age=31536000, immutable');
+  return c.json({ code: 200, msg: 'ok', data: payload });
 });
