@@ -7,7 +7,10 @@ import type { ReactNode } from 'react'
 import type { Message, MessagePart } from '@my-copilot/shared'
 import { MessageRole, MessageStatus } from '@my-copilot/shared'
 // Components
-import ReactMarkdownRenderer from '../MarkdownRenderer'
+import ReactMarkdownRenderer, { type VisualInlineMeta } from '../MarkdownRenderer'
+import { extractVisualAnchorIds } from '../MarkdownRenderer/utils'
+import VisualCard from '../WidgetSandboxHost/VisualCard'
+import { parseRenderVisualResult } from '../WidgetSandboxHost/bridge'
 import Avatar from './Avatar'
 import MessageActions from './MessageActions'
 import AttachmentCard from '../Sender/AttachmentCard'
@@ -107,8 +110,87 @@ function RenderContent({ message, isSystem, isUser, isAssistant, isFailed, isStr
   }
 
   return (
+    <AssistantVisualContent message={message} isStreaming={isStreaming} isAssistant={isAssistant} />
+  )
+}
+
+/** 从 message.timeline 与 message.parts 提取本轮成功产出的可视化图解元数据（有序去重）。 */
+function extractMessageVisualMetas(message: Message): VisualInlineMeta[] {
+  const byId = new Map<string, VisualInlineMeta>()
+  const timeline = (message as MessageWithTimeline).timeline ?? []
+  for (const entry of timeline) {
+    if (
+      entry.kind === 'tool' &&
+      entry.name === 'render_visual' &&
+      entry.status === 'done' &&
+      !entry.isError
+    ) {
+      const parsed = parseRenderVisualResult(entry.result)
+      if (parsed && !byId.has(parsed.assetId)) {
+        byId.set(parsed.assetId, {
+          assetId: parsed.assetId,
+          title: parsed.title,
+          summary: parsed.summary,
+          initHeight: parsed.initHeight,
+        })
+      }
+    }
+  }
+  for (const part of message.parts ?? []) {
+    if (part.type === 'visual' && !byId.has(part.assetId)) {
+      byId.set(part.assetId, {
+        assetId: part.assetId,
+        title: part.title,
+        summary: part.summary,
+        initHeight: part.initHeight,
+      })
+    }
+  }
+  return Array.from(byId.values())
+}
+
+function AssistantVisualContent({
+  message,
+  isStreaming,
+  isAssistant,
+}: {
+  message: Message
+  isStreaming: boolean
+  isAssistant: boolean
+}) {
+  const visualMetas = useMemo(() => extractMessageVisualMetas(message), [message])
+
+  const visualMetaMap = useMemo(() => {
+    if (visualMetas.length === 0) return undefined
+    const map: Record<string, VisualInlineMeta> = {}
+    for (const meta of visualMetas) {
+      map[meta.assetId] = meta
+    }
+    return map
+  }, [visualMetas])
+
+  const unanchoredVisuals = useMemo(() => {
+    if (visualMetas.length === 0) return []
+    const anchoredIds = new Set(extractVisualAnchorIds(message.content))
+    return visualMetas.filter((meta) => !anchoredIds.has(meta.assetId))
+  }, [visualMetas, message.content])
+
+  return (
     <div className="max-w-none px-4 py-2 whitespace-pre-wrap wrap-break-word text-[13px] leading-relaxed text-left font-normal">
-      <ReactMarkdownRenderer content={message.content} />
+      <ReactMarkdownRenderer content={message.content} visualMetaMap={visualMetaMap} />
+      {unanchoredVisuals.length > 0 && (
+        <div className="mt-2 flex flex-col gap-2" data-testid="visual-fallback-list">
+          {unanchoredVisuals.map((meta) => (
+            <VisualCard
+              key={`fallback-visual-${meta.assetId}`}
+              assetId={meta.assetId}
+              initialTitle={meta.title}
+              initialSummary={meta.summary}
+              initialHeight={meta.initHeight}
+            />
+          ))}
+        </div>
+      )}
       <RenderStreamingCursor isStreaming={isStreaming} isAssistant={isAssistant} />
     </div>
   )
@@ -250,13 +332,19 @@ export default function MessageCard({
 
   const timeLabel = getRelativeTime(message.createdAt)
 
+  const hasVisualCards = useMemo(() => {
+    if (!isAssistant || isFailed) return false
+    if (extractVisualAnchorIds(message.content).length > 0) return true
+    return extractMessageVisualMetas(message).length > 0
+  }, [isAssistant, isFailed, message])
+
   // 气泡样式
   let bubbleClass = 'max-w-[80%] rounded-2xl  text-sm shadow-sm border border-border-light overflow-hidden'
 
   if (isUser) {
     bubbleClass += 'min-w-16  py-2 px-4 bg-primary-500 text-text-inverse rounded-tr-sm '
   } else if (isAssistant) {
-    bubbleClass += ' bg-bg-elevated text-text-primary rounded-tl-sm border-l-5 border-b-5 border-border-base'
+    bubbleClass += `${hasVisualCards ? ' w-full' : ''} bg-bg-elevated text-text-primary rounded-tl-sm border-l-5 border-b-5 border-border-base`
   } else if (isSystem) {
     bubbleClass =
       'max-w-[70%] text-xs px-3 py-1 rounded-full bg-bg-tertiary text-text-tertiary border border-border-base'
