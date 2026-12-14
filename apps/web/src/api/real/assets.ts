@@ -1,6 +1,6 @@
 // 附件资产域 API：资产上传与列表
 
-import type { Asset } from '@my-copilot/shared';
+import type { Asset, VisualAssetPayload } from '@my-copilot/shared';
 import { enhancedFetch, fetchWithAuth } from '../request';
 
 // ─── Assets API（附件资产层） ───
@@ -38,6 +38,18 @@ export async function fetchAssets(params?: {
     const qs = search.toString();
     const response = await enhancedFetch<{ data: Asset[] }>(
         `/api/assets${qs ? `?${qs}` : ''}`,
+        { method: 'GET', timeout: 30000, retry: true, maxRetries: 2 },
+    );
+    return response.data;
+}
+
+/**
+ * Fetch a visual asset payload (UTF-8 JSON envelope unpacked by server).
+ * GET /api/assets/:id/visual
+ */
+export async function fetchVisualAsset(assetId: string): Promise<VisualAssetPayload> {
+    const response = await enhancedFetch<{ data: VisualAssetPayload }>(
+        `/api/assets/${encodeURIComponent(assetId)}/visual`,
         { method: 'GET', timeout: 30000, retry: true, maxRetries: 2 },
     );
     return response.data;
