@@ -31,10 +31,20 @@ export default function ConversationNavItem({
     setMenuOpen(false);
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onClick();
+    }
+  };
+
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
-      className={`flex items-center 
+      onKeyDown={handleKeyDown}
+      className={`flex items-center cursor-pointer
         ${isCollapsed ? 'justify-center w-full' : 'justify-between'} 
         ${isSelected && !isCollapsed ? 'bg-bg-hover ml-2 shadow-md shadow-primary-500' : ''}
         ${isSelected && isCollapsed ? 'bg-bg-hover text-text-inverse' : ''}
@@ -60,6 +70,7 @@ export default function ConversationNavItem({
             }
           >
             <button
+              type="button"
               className={`ml-2 hover:bg-primary-100 border border-border-base rounded-full p-1.5 shrink-0 transition-all ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 }`}
               aria-label="更多操作"
@@ -76,7 +87,7 @@ export default function ConversationNavItem({
           {title.slice(0, 2)}
         </span>
       )}
-    </button>
+    </div>
   )
 }
 
