@@ -27,6 +27,7 @@ const DEMO_ROUTE_RULES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/api\/jobs\/[^/]+$/ },
   { method: 'POST', pattern: /^\/api\/jobs\/[^/]+\/cancel$/ },
   { method: 'GET', pattern: /^\/api\/auth\/me$/ },
+  { method: 'GET', pattern: /^\/api\/settings\/default-model$/ },
 ];
 
 function isDemoRouteAllowed(method: string, path: string): boolean {

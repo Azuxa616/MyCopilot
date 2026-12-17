@@ -18,6 +18,9 @@ interface ModelRow {
   created_at: number;
   updated_at: number;
   capabilities: string;
+  sort_order: number;
+  context_window: number | null;
+  max_output_tokens: number | null;
 }
 
 /** fail-soft 解析 capabilities JSON；'{}'/坏数据按无记录处理（= 全 unknown）。 */
@@ -45,6 +48,13 @@ function rowToModel(row: ModelRow): Model {
     displayName: row.display_name ?? undefined,
     enabled: Boolean(row.enabled),
     capabilities: parseCapabilities(row.capabilities),
+    sortOrder: row.sort_order ?? 0,
+    ...(row.context_window !== null && row.context_window !== undefined
+      ? { contextWindow: row.context_window }
+      : {}),
+    ...(row.max_output_tokens !== null && row.max_output_tokens !== undefined
+      ? { maxOutputTokens: row.max_output_tokens }
+      : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -53,7 +63,7 @@ function rowToModel(row: ModelRow): Model {
 export function listModelsByProvider(providerId: string): Model[] {
   const db = getDb();
   const rows = db
-    .prepare('SELECT * FROM models WHERE provider_id = ? ORDER BY created_at DESC')
+    .prepare('SELECT * FROM models WHERE provider_id = ? ORDER BY sort_order ASC, created_at DESC')
     .all(providerId) as ModelRow[];
   return rows.map(rowToModel);
 }
@@ -64,17 +74,43 @@ export function getModel(id: string): Model | undefined {
   return row ? rowToModel(row) : undefined;
 }
 
+export function getModelByProviderAndName(providerId: string, name: string): Model | undefined {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT * FROM models WHERE provider_id = ? AND name = ?')
+    .get(providerId, name) as ModelRow | undefined;
+  return row ? rowToModel(row) : undefined;
+}
+
 export function createModel(providerId: string, params: Omit<CreateModelParams, 'providerId'>): Model {
   const db = getDb();
   const id = generateId();
   const ts = now();
   const enabled = params.enabled ?? true;
   const displayName = params.displayName ?? null;
+  const sortOrder = params.sortOrder ?? 0;
+  const contextWindow = params.contextWindow ?? null;
+  const maxOutputTokens = params.maxOutputTokens ?? null;
 
   db.prepare(
-    `INSERT INTO models (id, provider_id, name, display_name, enabled, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, providerId, params.name, displayName, enabled ? 1 : 0, ts, ts);
+    `INSERT INTO models (
+       id, provider_id, name, display_name, enabled,
+       sort_order, context_window, max_output_tokens,
+       created_at, updated_at
+     )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    providerId,
+    params.name,
+    displayName,
+    enabled ? 1 : 0,
+    sortOrder,
+    contextWindow,
+    maxOutputTokens,
+    ts,
+    ts,
+  );
 
   return {
     id,
@@ -82,6 +118,9 @@ export function createModel(providerId: string, params: Omit<CreateModelParams, 
     name: params.name,
     displayName: params.displayName,
     enabled,
+    sortOrder,
+    ...(contextWindow !== null ? { contextWindow } : {}),
+    ...(maxOutputTokens !== null ? { maxOutputTokens } : {}),
     createdAt: ts,
     updatedAt: ts,
   };
@@ -95,11 +134,28 @@ export function updateModel(id: string, params: UpdateModelParams): Model | unde
   const name = params.name ?? existing.name;
   const displayName = params.displayName !== undefined ? (params.displayName ?? null) : existing.display_name;
   const enabled = params.enabled ?? Boolean(existing.enabled);
+  const sortOrder = params.sortOrder ?? existing.sort_order ?? 0;
+  const contextWindow =
+    params.contextWindow !== undefined ? params.contextWindow : existing.context_window;
+  const maxOutputTokens =
+    params.maxOutputTokens !== undefined ? params.maxOutputTokens : existing.max_output_tokens;
   const ts = now();
 
   db.prepare(
-    `UPDATE models SET name = ?, display_name = ?, enabled = ?, updated_at = ? WHERE id = ?`,
-  ).run(name, displayName, enabled ? 1 : 0, ts, id);
+    `UPDATE models
+     SET name = ?, display_name = ?, enabled = ?,
+         sort_order = ?, context_window = ?, max_output_tokens = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    name,
+    displayName,
+    enabled ? 1 : 0,
+    sortOrder,
+    contextWindow,
+    maxOutputTokens,
+    ts,
+    id,
+  );
 
   return {
     id,
@@ -108,6 +164,9 @@ export function updateModel(id: string, params: UpdateModelParams): Model | unde
     displayName: displayName ?? undefined,
     enabled,
     capabilities: parseCapabilities(existing.capabilities),
+    sortOrder,
+    ...(contextWindow !== null && contextWindow !== undefined ? { contextWindow } : {}),
+    ...(maxOutputTokens !== null && maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
     createdAt: existing.created_at,
     updatedAt: ts,
   };
@@ -122,7 +181,13 @@ export function deleteModel(id: string): boolean {
 export function listAllEnabledModels(): Model[] {
   const db = getDb();
   const rows = db
-    .prepare('SELECT * FROM models WHERE enabled = 1 ORDER BY created_at DESC')
+    .prepare(
+      `SELECT m.*
+       FROM models m
+       INNER JOIN providers p ON p.id = m.provider_id
+       WHERE m.enabled = 1 AND p.enabled = 1
+       ORDER BY m.sort_order ASC, m.created_at DESC`,
+    )
     .all() as ModelRow[];
   return rows.map(rowToModel);
 }

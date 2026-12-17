@@ -132,6 +132,9 @@ messagesApp.post('/', async (c) => {
   if (!model) {
     throw new HttpError(400, 'Model not found');
   }
+  if (!model.enabled) {
+    throw new HttpError(400, 'Model is disabled');
+  }
 
   const provider = getProvider(model.providerId);
   if (!provider) {

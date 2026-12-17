@@ -6,13 +6,24 @@ import { ProviderDetailPage } from './ProviderDetailPage';
 
 vi.mock('../../api', () => ({
   api: {
+    fetchProviders: vi.fn(),
     fetchProvider: vi.fn(),
+    createProvider: vi.fn(),
+    updateProvider: vi.fn(),
+    deleteProvider: vi.fn(),
+    testDraftProvider: vi.fn(),
+    fetchRemoteModels: vi.fn(),
+    fetchRemoteModelsDraft: vi.fn(),
     fetchModelsByProvider: vi.fn(),
     createModel: vi.fn(),
+    batchCreateModels: vi.fn(),
     updateModel: vi.fn(),
     deleteModel: vi.fn(),
+    testModelChat: vi.fn(),
     probeModelVision: vi.fn(),
     setModelVision: vi.fn(),
+    fetchDefaultModel: vi.fn(),
+    saveDefaultModel: vi.fn(),
   },
 }));
 vi.mock('../../components/common/Alert/alertUtils', () => ({
@@ -22,16 +33,20 @@ vi.mock('../../components/common/Alert/alertUtils', () => ({
 import { api } from '../../api';
 import { showMessageAlert } from '../../components/common/Alert/alertUtils';
 
-const provider: Provider = {
-  id: 'p1',
-  name: 'DeepSeek',
-  type: 'openai',
-  baseUrl: 'https://api.deepseek.com/v1',
-  apiKey: 'sk-x',
-  enabled: true,
-  createdAt: 1,
-  updatedAt: 1,
-};
+function makeProvider(over: Partial<Provider> = {}): Provider {
+  return {
+    id: 'p1',
+    name: 'DeepSeek',
+    type: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: 'sk-d****9f2a',
+    enabled: true,
+    apiPathMode: 'auto',
+    createdAt: 1,
+    updatedAt: 1,
+    ...over,
+  };
+}
 
 function makeModel(over: Partial<Model> = {}): Model {
   return {
@@ -45,13 +60,23 @@ function makeModel(over: Partial<Model> = {}): Model {
   };
 }
 
-function renderPage(models: Model[]) {
-  vi.mocked(api.fetchProvider).mockResolvedValue(provider);
-  vi.mocked(api.fetchModelsByProvider).mockResolvedValue(models);
+function renderPage(
+  models: Model[],
+  providersList: Provider[] = [makeProvider()],
+  initialPath = '/settings/providers/p1',
+) {
+  vi.mocked(api.fetchProviders).mockResolvedValue(providersList);
+  vi.mocked(api.fetchProvider).mockResolvedValue(providersList[0]!);
+  vi.mocked(api.fetchModelsByProvider).mockImplementation(async (pid) =>
+    models.filter((m) => m.providerId === pid),
+  );
+  vi.mocked(api.fetchDefaultModel).mockResolvedValue({ modelId: null });
+
   return render(
-    <MemoryRouter initialEntries={['/providers/p1']}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
-        <Route path="/providers/:id" element={<ProviderDetailPage />} />
+        <Route path="/settings/providers" element={<ProviderDetailPage />} />
+        <Route path="/settings/providers/:id" element={<ProviderDetailPage />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -60,7 +85,7 @@ function renderPage(models: Model[]) {
 /** 打开某模型行的编辑弹窗。 */
 async function openEditModal() {
   fireEvent.click(await screen.findByText('编辑'));
-  await screen.findByText('能力');
+  await screen.findByText(/能力 · 图片输入/);
 }
 
 describe('ProviderDetailPage 模型行（正向能力 tag 形态）', () => {
@@ -71,7 +96,7 @@ describe('ProviderDetailPage 模型行（正向能力 tag 形态）', () => {
     cleanup();
   });
 
-  it('vision=yes → 模型名下方第二行显示「视觉」tag（tooltip 含来源）', async () => {
+  it('vision=yes → 模型行显示「视觉」tag（tooltip 含来源）', async () => {
     renderPage([
       makeModel({ capabilities: { vision: 'yes', sources: { vision: 'probe' }, probedAt: Date.now() } }),
     ]);
@@ -92,7 +117,7 @@ describe('ProviderDetailPage 模型行（正向能力 tag 形态）', () => {
   it('行内不再有探测按钮与能力下拉（收进编辑弹窗）', async () => {
     renderPage([makeModel()]);
     await screen.findByText('deepseek-flash');
-    expect(screen.queryByText('测试图片输入')).toBeNull();
+    expect(screen.queryByText(/测试图片输入/)).toBeNull();
     expect(screen.queryByLabelText('deepseek-flash 图片输入能力')).toBeNull();
   });
 });
@@ -117,7 +142,7 @@ describe('编辑弹窗内的能力区块', () => {
       probe: { method: 'chat', vision: 'yes', source: 'probe' },
     });
 
-    fireEvent.click(screen.getByText('测试图片输入'));
+    fireEvent.click(screen.getByText(/测试图片输入/));
 
     await waitFor(() => {
       expect(api.probeModelVision).toHaveBeenCalledWith('m1');
@@ -136,7 +161,7 @@ describe('编辑弹窗内的能力区块', () => {
       probe: { method: 'skipped', vision: 'no', source: 'manual', locked: true },
     });
 
-    fireEvent.click(screen.getByText('测试图片输入'));
+    fireEvent.click(screen.getByText(/测试图片输入/));
 
     await waitFor(() => {
       expect(showMessageAlert.error).toHaveBeenCalledWith(expect.stringContaining('手动锁定'));
@@ -173,5 +198,130 @@ describe('编辑弹窗内的能力区块', () => {
       expect(api.setModelVision).toHaveBeenCalledWith('m1', null);
       expect(screen.queryByText('视觉')).toBeNull();
     });
+  });
+});
+
+describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('11 项预设弹窗预填智谱 GLM 并实时展示无重复 /v1 端点预览', async () => {
+    renderPage([makeModel()]);
+    await screen.findByText('deepseek-flash');
+
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText(/11 项主流云端与本地服务/)).toBeTruthy();
+
+    fireEvent.click(screen.getByText('智谱 GLM (BigModel)'));
+    await waitFor(() => {
+      expect(screen.getByTestId('preview-chat-url').textContent).toBe(
+        'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+      );
+      expect(screen.getByTestId('preview-models-url').textContent).toBe(
+        'https://open.bigmodel.cn/api/paas/v4/models',
+      );
+    });
+    expect(screen.getByTestId('api-key-status-pill').textContent).toBe('未配置');
+  });
+
+  it('本地 Ollama 预设展示免鉴权提示且支持保存前草稿测通 (test-draft)', async () => {
+    renderPage([makeModel()]);
+    await screen.findByText('deepseek-flash');
+
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(await screen.findByText('Ollama (本地)'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('api-key-status-pill').textContent).toContain('本地/免鉴权服务可留空');
+      expect(screen.getByTestId('preview-chat-url').textContent).toBe('http://localhost:11434/api/chat');
+      expect(screen.getByTestId('preview-models-url').textContent).toBe('http://localhost:11434/api/tags');
+    });
+
+    vi.mocked(api.testDraftProvider).mockResolvedValue({
+      success: true,
+      latencyMs: 42,
+      modelCount: 3,
+    });
+    fireEvent.click(screen.getByRole('button', { name: /测试连通/ }));
+
+    await waitFor(() => {
+      expect(api.testDraftProvider).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'ollama', baseUrl: 'http://localhost:11434' }),
+      );
+      expect(screen.getByTestId('connection-test-result').textContent).toContain('42 ms');
+    });
+  });
+
+  it('已有密钥支持清空 Key 并在保存时提交 clearApiKey: true', async () => {
+    const provider = makeProvider({ apiKey: 'sk-d****9f2a' });
+    renderPage([makeModel()], [provider]);
+    await screen.findByText('deepseek-flash');
+
+    expect(screen.getByTestId('api-key-status-pill').textContent).toContain('已配置 (sk-d****9f2a)');
+    fireEvent.click(screen.getByRole('button', { name: '清空 Key' }));
+    expect(screen.getByTestId('api-key-status-pill').textContent).toContain('待清空');
+
+    vi.mocked(api.updateProvider).mockResolvedValue(makeProvider({ apiKey: '' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+
+    await waitFor(() => {
+      expect(api.updateProvider).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ clearApiKey: true }),
+      );
+    });
+  });
+
+  it('从服务商拉取模型去重禁用已存在项、展示建议视觉标签，并支持行内对话冒烟测试', async () => {
+    renderPage([makeModel({ name: 'gpt-4o' })]);
+    await screen.findByText('gpt-4o');
+
+    vi.mocked(api.fetchRemoteModels).mockResolvedValue([
+      { id: 'gpt-4o', name: 'gpt-4o', suggestedVision: 'yes', alreadyAdded: true },
+      { id: 'gpt-4o-mini', name: 'gpt-4o-mini', suggestedVision: 'yes', alreadyAdded: false },
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: /从服务商拉取模型/ }));
+    expect(await screen.findByText('已在列表中')).toBeTruthy();
+    expect(screen.getAllByText('建议：视觉').length).toBe(2);
+
+    // Close modal & run inline test-chat
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    vi.mocked(api.testModelChat).mockResolvedValue({
+      success: true,
+      latencyMs: 185,
+      replyPreview: 'OK!',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /对话测试/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId('test-chat-result-m1').textContent).toContain('185 ms');
+      expect(screen.getByTestId('test-chat-result-m1').textContent).toContain('OK!');
+    });
+  });
+
+  it('停用服务商显示级联提示条；删除走受控确认弹窗（零 window.confirm）', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    renderPage([makeModel()], [makeProvider({ enabled: false })]);
+
+    expect(await screen.findByTestId('disabled-provider-banner')).toBeTruthy();
+
+    vi.mocked(api.deleteModel).mockResolvedValue(undefined);
+    const deleteButtons = screen.getAllByRole('button', { name: '删除' });
+    // Model row delete button is the second "删除" button (first is provider header delete)
+    fireEvent.click(deleteButtons[1]!);
+
+    expect(await screen.findByText('删除模型')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+
+    await waitFor(() => {
+      expect(api.deleteModel).toHaveBeenCalledWith('m1');
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
   });
 });

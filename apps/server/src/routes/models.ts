@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import {
   listModelsByProvider,
   getModel,
+  getModelByProviderAndName,
   createModel,
   updateModel,
   deleteModel,
@@ -12,10 +13,43 @@ import { getProvider } from '../repo/provider.js';
 import { successResponse } from '../utils/response.js';
 import { HttpError } from '../middleware/error.js';
 import { ProviderError } from '../llm/index.js';
+import { testModelChat } from '../llm/tester.js';
 import { probeVisionByChat } from '../capability/probe.js';
 import { resolveAndPersistVision } from '../capability/resolve.js';
 import { isVisionCapabilityError } from '../capability/classify.js';
-import type { CreateModelParams, ProbeVisionResponse } from '@my-copilot/shared';
+import {
+  matchVisionCatalog,
+  type BatchCreateModelsParams,
+  type BatchCreateModelsResult,
+  type CreateModelParams,
+  type Model,
+  type ProbeVisionResponse,
+  type UpdateModelParams,
+} from '@my-copilot/shared';
+
+function isUniqueConstraintError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const code = (err as { code?: string }).code;
+  return (
+    code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+    err.message.includes('UNIQUE constraint failed')
+  );
+}
+
+function validateOptionalPositiveInt(value: unknown, fieldName: string): number | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new HttpError(400, `${fieldName} must be a positive integer`);
+  }
+  return value;
+}
+
+function applyInitialVisionCatalog(model: Model): Model {
+  if (matchVisionCatalog(model.name) === 'yes') {
+    return setModelVisionCapability(model.id, 'yes', 'catalog') ?? model;
+  }
+  return model;
+}
 
 export const modelsApp = new Hono();
 
@@ -26,6 +60,66 @@ modelsApp.get('/', (c) => {
   }
   const data = listModelsByProvider(providerId);
   return successResponse(c, data);
+});
+
+modelsApp.post('/batch', async (c) => {
+  const providerId = c.req.param('providerId');
+  if (!providerId) {
+    throw new HttpError(400, 'Missing providerId');
+  }
+  const provider = getProvider(providerId);
+  if (!provider) {
+    throw new HttpError(404, 'Provider not found');
+  }
+
+  const body = await c.req.json<BatchCreateModelsParams>();
+  if (!body || !Array.isArray(body.models)) {
+    throw new HttpError(400, 'models must be an array');
+  }
+
+  const existingNames = new Set(listModelsByProvider(providerId).map((m) => m.name));
+  const created: Model[] = [];
+  const skipped: string[] = [];
+
+  for (const item of body.models) {
+    const name = typeof item?.name === 'string' ? item.name.trim() : '';
+    if (!name || name.length > 100) {
+      continue;
+    }
+    if (existingNames.has(name)) {
+      skipped.push(name);
+      continue;
+    }
+    const displayName =
+      typeof item.displayName === 'string' && item.displayName.trim()
+        ? item.displayName.trim().slice(0, 100)
+        : undefined;
+    try {
+      const createdModel = createModel(providerId, {
+        name,
+        ...(displayName ? { displayName } : {}),
+        enabled: item.enabled ?? true,
+        ...(typeof item.sortOrder === 'number' ? { sortOrder: item.sortOrder } : {}),
+        ...(typeof item.contextWindow === 'number' && item.contextWindow > 0
+          ? { contextWindow: Math.floor(item.contextWindow) }
+          : {}),
+        ...(typeof item.maxOutputTokens === 'number' && item.maxOutputTokens > 0
+          ? { maxOutputTokens: Math.floor(item.maxOutputTokens) }
+          : {}),
+      });
+      existingNames.add(name);
+      created.push(applyInitialVisionCatalog(createdModel));
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        skipped.push(name);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  const result: BatchCreateModelsResult = { created, skipped };
+  return successResponse(c, result, 201);
 });
 
 modelsApp.post('/', async (c) => {
@@ -44,9 +138,26 @@ modelsApp.post('/', async (c) => {
   if (body.displayName && body.displayName.length > 100) {
     throw new HttpError(400, 'Display name must be 100 characters or less');
   }
+  validateOptionalPositiveInt(body.contextWindow, 'contextWindow');
+  validateOptionalPositiveInt(body.maxOutputTokens, 'maxOutputTokens');
 
-  const data = createModel(providerId, body);
-  return successResponse(c, data, 201);
+  if (typeof getModelByProviderAndName === 'function') {
+    const duplicate = getModelByProviderAndName(providerId, body.name);
+    if (duplicate) {
+      throw new HttpError(409, `Model "${body.name}" already exists for this provider`);
+    }
+  }
+
+  try {
+    const created = createModel(providerId, body);
+    const data = applyInitialVisionCatalog(created);
+    return successResponse(c, data, 201);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new HttpError(409, `Model "${body.name}" already exists for this provider`);
+    }
+    throw err;
+  }
 });
 
 modelsApp.get('/:id', (c) => {
@@ -58,13 +169,34 @@ modelsApp.get('/:id', (c) => {
   return successResponse(c, data);
 });
 
+function handleUpdateModelRequest(id: string, body: UpdateModelParams): Model {
+  if (body.name !== undefined && body.name.length > 100) {
+    throw new HttpError(400, 'Name must be 100 characters or less');
+  }
+  if (body.displayName !== undefined && body.displayName.length > 100) {
+    throw new HttpError(400, 'Display name must be 100 characters or less');
+  }
+  validateOptionalPositiveInt(body.contextWindow, 'contextWindow');
+  validateOptionalPositiveInt(body.maxOutputTokens, 'maxOutputTokens');
+
+  try {
+    const data = updateModel(id, body);
+    if (!data) {
+      throw new HttpError(404, 'Model not found');
+    }
+    return data;
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new HttpError(409, `Model "${body.name ?? ''}" already exists for this provider`);
+    }
+    throw err;
+  }
+}
+
 modelsApp.patch('/:id', async (c) => {
   const id = c.req.param('id');
-  const body = await c.req.json();
-  const data = updateModel(id, body);
-  if (!data) {
-    throw new HttpError(404, 'Model not found');
-  }
+  const body = await c.req.json<UpdateModelParams>();
+  const data = handleUpdateModelRequest(id, body);
   return successResponse(c, data);
 });
 
@@ -78,9 +210,11 @@ modelsApp.delete('/:id', (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// Model capability endpoints — 挂载于 /api/models（见 index.ts）：
+// Direct /api/models/:id endpoints — 挂载于 /api/models（见 index.ts）：
 //   POST  /:id/probe-vision   设置页"测试图片输入"（设计 L4）
 //   PATCH /:id/capabilities   手动设置/清除能力（source=manual 锁）
+//   POST  /:id/test-chat      轻量对话冒烟测试（maxTokens: 16, 15s）
+//   GET/PATCH/DELETE /:id     直接按模型 ID 读写删（对齐 web api/real/providers.ts）
 // ---------------------------------------------------------------------------
 
 export const modelCapabilitiesApp = new Hono();
@@ -173,4 +307,44 @@ modelCapabilitiesApp.patch('/:id/capabilities', async (c) => {
     throw new HttpError(404, 'Model not found');
   }
   return successResponse(c, updated);
+});
+
+modelCapabilitiesApp.post('/:id/test-chat', async (c) => {
+  const id = c.req.param('id');
+  const model = getModel(id);
+  if (!model) {
+    throw new HttpError(404, 'Model not found');
+  }
+  const provider = getProvider(model.providerId);
+  if (!provider) {
+    throw new HttpError(404, 'Provider not found');
+  }
+
+  const result = await testModelChat(provider, model.name);
+  return successResponse(c, result);
+});
+
+modelCapabilitiesApp.get('/:id', (c) => {
+  const id = c.req.param('id');
+  const data = getModel(id);
+  if (!data) {
+    throw new HttpError(404, 'Model not found');
+  }
+  return successResponse(c, data);
+});
+
+modelCapabilitiesApp.patch('/:id', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json<UpdateModelParams>();
+  const data = handleUpdateModelRequest(id, body);
+  return successResponse(c, data);
+});
+
+modelCapabilitiesApp.delete('/:id', (c) => {
+  const id = c.req.param('id');
+  const deleted = deleteModel(id);
+  if (!deleted) {
+    throw new HttpError(404, 'Model not found');
+  }
+  return successResponse(c, { deleted });
 });

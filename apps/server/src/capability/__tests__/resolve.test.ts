@@ -34,6 +34,7 @@ function makeProvider(over: Partial<Provider> = {}): Provider {
     baseUrl: 'https://api.example.com/v1',
     apiKey: '',
     enabled: true,
+    apiPathMode: 'auto',
     createdAt: 1,
     updatedAt: 1,
     ...over,

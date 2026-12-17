@@ -1,10 +1,10 @@
 // SettingsShell - 设置中心壳：左侧设置导航（返回应用 + 分类）+ 右侧内容区。
 //
-// 替代旧 SettingsLayout（顶部「← 返回」+ max-w-4xl 容器形态）：/settings 是
-// 顶级路由，进入后左侧栏不再显示会话列表而是设置分类导航。demo 角色直访
-// /settings 时整体重定向回应用（demo token 无权访问设置页接口，避免一屏 403）。
-//
-// 内容区沿用旧壳的 max-w-4xl mx-auto p-6 容器，五个现有分类页面零改动。
+// 路由级容器分流（对齐 docs/DESIGN-provider-workbench.md §2.1）：
+// - /settings/providers 及 /settings/providers/:id：放宽为宽幅主从双栏容器
+//   （w-full max-w-[1440px] h-full flex flex-col md:flex-row overflow-hidden），
+//   左右两栏各自独立纵向滚动；
+// - 其余 5 个设置分类页（general/tools/skills/mcps/plugins）：100% 维持 max-w-4xl mx-auto p-6 零回归。
 
 import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import {
@@ -40,6 +40,7 @@ export function SettingsShell() {
 
   // startsWith 使 providers/:id 子路由也高亮「模型服务」。
   const isActive = (path: string) => location.pathname.startsWith(`/settings/${path}`)
+  const isProvidersWorkbench = location.pathname.startsWith('/settings/providers')
 
   return (
     <div className="flex h-screen w-screen bg-bg-primary overflow-hidden">
@@ -93,11 +94,25 @@ export function SettingsShell() {
         </footer>
       </aside>
 
-      <main className="flex-1 overflow-y-auto bg-bg-elevated text-text-primary">
-        <div className="max-w-4xl mx-auto p-6">
-          <Outlet />
-        </div>
-      </main>
+      {isProvidersWorkbench ? (
+        <main
+          data-testid="settings-main-workbench"
+          className="flex-1 overflow-hidden bg-bg-elevated text-text-primary flex flex-col"
+        >
+          <div className="w-full max-w-[1440px] h-full flex flex-col md:flex-row overflow-hidden">
+            <Outlet />
+          </div>
+        </main>
+      ) : (
+        <main
+          data-testid="settings-main-standard"
+          className="flex-1 overflow-y-auto bg-bg-elevated text-text-primary"
+        >
+          <div className="max-w-4xl mx-auto p-6">
+            <Outlet />
+          </div>
+        </main>
+      )}
     </div>
   )
 }

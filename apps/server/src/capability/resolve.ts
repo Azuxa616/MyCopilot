@@ -5,7 +5,7 @@ import type {
   ModelCapabilities,
   Provider,
 } from '@my-copilot/shared';
-import { matchVisionCatalog } from '@my-copilot/shared';
+import { matchVisionCatalog, resolveProviderEndpoints } from '@my-copilot/shared';
 import { setModelVisionCapability } from '../repo/model.js';
 import { ProviderError } from '../llm/index.js';
 
@@ -87,12 +87,14 @@ export async function fetchOllamaShowCapabilities(
     return cached.capabilities;
   }
 
-  const normalized = provider.baseUrl.endsWith('/')
-    ? provider.baseUrl.slice(0, -1)
-    : provider.baseUrl;
-  const response = await fetch(`${normalized}/api/show`, {
+  const { showUrl } = resolveProviderEndpoints('ollama', provider.baseUrl, provider.apiPathMode);
+  const headers: Record<string, string> = {
+    ...(provider.extraHeaders ?? {}),
+    'Content-Type': 'application/json',
+  };
+  const response = await fetch(showUrl!, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ model: modelName }),
     signal: AbortSignal.timeout(SHOW_TIMEOUT_MS),
   });

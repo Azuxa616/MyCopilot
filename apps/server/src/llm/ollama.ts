@@ -6,9 +6,7 @@ import type {
 } from './base.js';
 import { ProviderError } from './base.js';
 import { CAPABILITY_VISION_UNSUPPORTED, isVisionCapabilityError } from '../capability/classify.js';
-import type { StreamEvent } from '@my-copilot/shared';
-
-const OLLAMA_CHAT_PATH = '/api/chat';
+import { resolveProviderEndpoints, type StreamEvent } from '@my-copilot/shared';
 
 interface OllamaStreamChunk {
   model?: string;
@@ -28,7 +26,11 @@ export class OllamaAdapter implements ProviderAdapter {
     config: AdapterConfig,
     options?: AdapterStreamOptions,
   ): AsyncGenerator<StreamEvent, void, unknown> {
-    const url = buildUrl(config.baseUrl);
+    const { chatUrl: url } = resolveProviderEndpoints(
+      'ollama',
+      config.baseUrl,
+      config.apiPathMode ?? 'auto',
+    );
 
     const serializedMessages = messages.map(serializeMessage);
 
@@ -49,13 +51,16 @@ export class OllamaAdapter implements ProviderAdapter {
 
     if (options?.tools) body.tools = options.tools;
 
+    const headers: Record<string, string> = {
+      ...(config.extraHeaders ?? {}),
+      'Content-Type': 'application/json',
+    };
+
     let response: Response;
     try {
       response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify(body),
         signal: options?.signal,
       });
@@ -150,11 +155,6 @@ function serializeMessage(msg: ChatMessage): Record<string, unknown> {
   if (msg.toolCallId) base.tool_call_id = msg.toolCallId;
   if (msg.name) base.name = msg.name;
   return base;
-}
-
-function buildUrl(baseUrl: string): string {
-  const normalized = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  return `${normalized}${OLLAMA_CHAT_PATH}`;
 }
 
 async function handleErrorResponse(response: Response): Promise<never> {

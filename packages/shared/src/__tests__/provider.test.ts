@@ -26,11 +26,15 @@ describe('Provider types', () => {
       baseUrl: 'https://api.openai.com',
       apiKey: 'sk-...',
       enabled: true,
+      presetId: 'openai',
+      apiPathMode: 'auto',
+      extraHeaders: { 'X-Custom': 'value' },
       createdAt: 1000,
       updatedAt: 1000,
     };
     expect(provider.name).toBe('OpenAI');
     expect(provider.type).toBe('openai');
+    expect(provider.apiPathMode).toBe('auto');
   });
 
   it('should create a valid Model object', () => {
