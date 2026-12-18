@@ -16,8 +16,8 @@ export default function Avatar({ src, alt, size = 12, className = '' }: AvatarPr
     <img 
       src={src} 
       alt={alt} 
-      className={`rounded-full ${className}`}
-      style={{ width: `${sizeInRem}rem`, height: `${sizeInRem}rem` }}
+      className={`rounded-full object-cover ${className}`}
+      style={{ width: `${sizeInRem}rem`, height: `${sizeInRem}rem`, flex: 'none' }}
     />
   )
 }

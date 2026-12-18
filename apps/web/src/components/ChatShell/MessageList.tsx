@@ -55,7 +55,7 @@ export default function MessageList({
   return (
     <div
       ref={containerRef}
-      className="relative w-full overflow-y-auto flex-1 px-20"
+      className="relative w-full min-h-0 overflow-y-auto flex-1"
     >
       {/* 唯一的可滚动高度来源：totalSize wrapper（禁止 Flex 压缩并撑满宽度） */}
       <div
@@ -88,7 +88,7 @@ export default function MessageList({
                 // 将元素传递给虚拟滚动器进行自动测量
                 virtualizer.measureElement(el)
               }}
-              className="absolute top-0 left-0 w-full px-12"
+              className="absolute top-0 left-0 w-full"
               style={{
                 transform: `translateY(${virtualItem.start}px)`,
               }}

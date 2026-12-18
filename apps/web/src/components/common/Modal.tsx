@@ -102,7 +102,7 @@ export default function Modal({
 
       {/* 模态框内容 - 使用内联样式支持动态宽度 */}
       <div
-        className={`relative z-10 bg-bg-elevated border border-border-base rounded-lg shadow-xl transition-all duration-200 max-w-[90vw] max-h-[90vh] ${
+        className={`relative z-10 bg-bg-elevated border border-border-base rounded-lg shadow-xl transition-all duration-200 w-auto max-w-[calc(100vw-2rem)] max-h-[90dvh] ${
           open ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
         } ${contentClassName}`}
         style={{ width: widthValue }}
@@ -127,7 +127,7 @@ export default function Modal({
         )}
 
         {/* 内容区域 */}
-        <div className="px-6 py-4 overflow-y-auto max-h-[calc(90vh-80px)]">
+        <div className="px-4 py-4 md:px-6 overflow-y-auto max-h-[calc(90dvh-80px)] safe-bottom">
           {children}
         </div>
       </div>

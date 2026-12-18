@@ -16,14 +16,19 @@ import { useJobStream, TERMINAL_JOB_STATUSES } from './hooks/useJobStream'
 import { useSessionStore } from '../../store/sessionStore'
 import { useConfigStore } from '../../store/configStore'
 import { NEW_SESSION_SENTINEL } from '../../store/sessionStore'
+// Layout
+import { useMobileDrawer } from '../../views/mobileDrawerContext'
 // Utils
 import { attachTimelines, asTimelineMessages } from '../../utils/timeline'
 // API
 import { api } from '../../api'
 import type { Model, Provider } from '@my-copilot/shared'
 import { showMessageAlert } from '../common/Alert/alertUtils'
+// Assets
+import IconMenu from '../../assets/icon/menu.svg?react'
 
 export default function ChatShell() {
+  const { openMobileDrawer } = useMobileDrawer()
   const selectedSessionId = useSessionStore((state) => state.selectedSessionId)
   const currentSession = useSessionStore((state) => state.currentSession)
   const messagesCache = useSessionStore((state) => state.messagesCache)
@@ -201,46 +206,58 @@ export default function ChatShell() {
   return (
     <div className="flex flex-col h-full w-full">
       {/* Model selector bar */}
-      <div className="shrink-0 px-4 py-2 border-b border-border-base bg-bg-elevated flex items-center gap-3">
-        <span className="text-sm text-text-secondary shrink-0">模型</span>
-        {isLoadingModels ? (
-          <span className="text-sm text-text-tertiary">加载中...</span>
-        ) : (
-          <select
-            value={effectiveModelId || ''}
-            onChange={(e) => handleModelChange(e.target.value)}
-            className="flex-1 min-w-0 max-w-xs px-3 py-1.5 text-sm text-text-primary bg-bg-primary border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all"
+      <div className="shrink-0 border-b border-border-base bg-bg-elevated">
+        <div className="chat-surface flex items-center gap-3 py-2">
+          <button
+            type="button"
+            onClick={openMobileDrawer}
+            className="md:hidden shrink-0 p-1.5 -ml-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
+            aria-label="打开会话侧栏"
           >
-            <option value="">请选择模型</option>
-            {allModels.map((model) => {
-              const provider = providersMap[model.providerId]
-              const label = provider
-                ? `${provider.name} / ${model.displayName || model.name}`
-                : model.displayName || model.name
-              return (
-                <option key={model.id} value={model.id}>
-                  {label}
-                </option>
-              )
-            })}
-          </select>
-        )}
+            <IconMenu className="w-5 h-5" />
+          </button>
+          <span className="text-sm text-text-secondary shrink-0">模型</span>
+          {isLoadingModels ? (
+            <span className="text-sm text-text-tertiary">加载中...</span>
+          ) : (
+            <select
+              value={effectiveModelId || ''}
+              onChange={(e) => handleModelChange(e.target.value)}
+              className="flex-1 min-w-0 max-w-xs px-3 py-1.5 text-sm text-text-primary bg-bg-primary border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all"
+            >
+              <option value="">请选择模型</option>
+              {allModels.map((model) => {
+                const provider = providersMap[model.providerId]
+                const label = provider
+                  ? `${provider.name} / ${model.displayName || model.name}`
+                  : model.displayName || model.name
+                return (
+                  <option key={model.id} value={model.id}>
+                    {label}
+                  </option>
+                )
+              })}
+            </select>
+          )}
+        </div>
       </div>
 
       {/* Background job progress bar (async send mode) */}
       {activeJobId && (
-        <div className="shrink-0 px-4 py-2 border-b border-border-base bg-primary-50 flex items-center gap-2 text-sm text-primary-700">
-          <span className="inline-block w-3.5 h-3.5 border-2 border-primary-500 border-t-transparent rounded-full animate-spin shrink-0" />
-          <span>{jobStatusText}</span>
+        <div className="shrink-0 border-b border-border-base bg-primary-50">
+          <div className="chat-surface flex items-center gap-2 py-2 text-sm text-primary-700">
+            <span className="inline-block w-3.5 h-3.5 border-2 border-primary-500 border-t-transparent rounded-full animate-spin shrink-0" />
+            <span>{jobStatusText}</span>
+          </div>
         </div>
       )}
 
       {/* Content area */}
-      <div className="flex-1 overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-hidden">
         {!selectedSessionId || !currentSession || messages.length === 0 ? (
-          <div className="flex flex-col h-full">
+          <div className="chat-surface flex h-full flex-col">
             {hasNoModel && (
-              <div className="shrink-0 px-4 py-3 bg-warning-50 border-b border-warning-200 text-sm text-warning-700">
+              <div className="-mx-3 sm:-mx-4 md:-mx-6 shrink-0 px-3 sm:px-4 md:px-6 py-3 bg-warning-50 border-b border-warning-200 text-sm text-warning-700">
                 {selectedSessionId === NEW_SESSION_SENTINEL
                   ? '请先选择模型再开始对话，或前往配置'
                   : '当前 session 未绑定模型，请选择或'}
@@ -254,9 +271,9 @@ export default function ChatShell() {
         ) : isLoadingMessages ? (
           <LoadingChatView />
         ) : (
-          <div className="flex flex-col h-full justify-between items-center gap-6 w-full pb-6">
+          <div className="chat-surface flex h-full flex-col gap-4 pb-3 md:gap-6 md:pb-6">
             {hasNoModel && (
-              <div className="shrink-0 px-4 py-3 w-full bg-warning-50 border-b border-warning-200 text-sm text-warning-700">
+              <div className="-mx-3 sm:-mx-4 md:-mx-6 shrink-0 px-3 sm:px-4 md:px-6 py-3 bg-warning-50 border-b border-warning-200 text-sm text-warning-700">
                 当前 session 未绑定模型，请选择或
                 <a href="/settings/providers" className="underline font-medium ml-1" onClick={(e) => { e.preventDefault(); window.location.href = '/settings/providers'; }}>
                   前往配置
@@ -269,7 +286,9 @@ export default function ChatShell() {
               containerRef={messagesContainerRef}
               onRegenerate={handleRegenerate}
             />
-            <Sender />
+            <div className="shrink-0">
+              <Sender />
+            </div>
           </div>
         )}
       </div>

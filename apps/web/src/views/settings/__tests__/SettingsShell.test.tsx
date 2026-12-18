@@ -68,6 +68,16 @@ describe('SettingsShell', () => {
 
     // 子路由内容已渲染
     expect(container.querySelector('[data-testid="page"]')?.textContent).toBe('mcps')
+
+    // 手机分类下拉：选项与侧栏导航一致，当前值随路由同步
+    const mobileSelect = container.querySelector(
+      'select[aria-label="设置分类"]',
+    ) as HTMLSelectElement | null
+    expect(mobileSelect).not.toBeNull()
+    expect(
+      Array.from(mobileSelect?.options ?? []).map((o) => o.textContent),
+    ).toEqual(['通用', '模型服务', '工具', '技能', 'MCP', '插件'])
+    expect(mobileSelect?.value).toBe('mcps')
     unmount()
   })
 
