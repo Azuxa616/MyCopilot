@@ -155,4 +155,21 @@ describe('MessageList 虚拟滚动渲染契约', () => {
         expect(rendered.length).toBeGreaterThan(0);
         expect(rendered.length).toBeLessThan(messages.length);
     });
+
+    it('滚动容器与条目不再带固定横向 padding（留白统一由外层 chat-surface 提供）', () => {
+        const messages = makeMessages(50);
+        render(<Harness messages={messages} />);
+        const virtualizer = virtualizerRef;
+        if (!virtualizer) throw new Error('Expected virtualizer instance');
+
+        const scrollElement = virtualizer.scrollElement;
+        if (!scrollElement) throw new Error('Expected scrollElement');
+        // 历史缺陷：px-20 + px-12 层层扣减，窗口缩窄后气泡被压成细长条
+        expect(scrollElement.classList.contains('px-20')).toBe(false);
+        expect(scrollElement.classList.contains('min-h-0')).toBe(true);
+
+        const item = document.querySelector('[data-index]');
+        if (!item) throw new Error('Expected virtual item');
+        expect(item.classList.contains('px-12')).toBe(false);
+    });
 });

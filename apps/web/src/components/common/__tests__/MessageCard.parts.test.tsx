@@ -78,4 +78,35 @@ describe('MessageCard 多模态渲染', () => {
         fireEvent.click(screen.getByAltText('图片附件'));
         expect(onOpenAsset).toHaveBeenCalledWith('a1');
     });
+
+    it('助手气泡占满可用宽度，外层不再按 calc(100%-100px) 扣减', () => {
+        const { container } = render(
+            <MessageCard
+                message={makeMessage({ role: MessageRole.ASSISTANT, content: '较长的助手回复内容' })}
+            />,
+        );
+        const bubble = container.querySelector('.rounded-2xl');
+        expect(bubble).not.toBeNull();
+        // 助手长回复的可读性优先：占满列宽，而非 max-w-[80%]
+        expect(bubble?.classList.contains('w-full')).toBe(true);
+        expect(bubble?.classList.contains('max-w-[80%]')).toBe(false);
+
+        // 历史缺陷：外层固定 calc(100%-100px) 在窄屏把气泡压成细长条
+        const column = bubble?.parentElement;
+        expect(column?.className).not.toContain('calc(100%-100px)');
+        expect(column?.classList.contains('min-w-0')).toBe(true);
+        expect(column?.classList.contains('flex-1')).toBe(true);
+        // 动态拼接的类名（items-${x}）Tailwind 无法生成，必须为完整字面量
+        expect(column?.className).not.toMatch(/items-\$|justify-\$/);
+    });
+
+    it('用户气泡限宽靠右，保持 max-w-[85%]', () => {
+        const { container } = render(
+            <MessageCard message={makeMessage({ role: MessageRole.USER, content: '你好' })} />,
+        );
+        const bubble = container.querySelector('.rounded-2xl');
+        expect(bubble?.classList.contains('max-w-[85%]')).toBe(true);
+        const column = bubble?.parentElement;
+        expect(column?.classList.contains('items-end')).toBe(true);
+    });
 });
