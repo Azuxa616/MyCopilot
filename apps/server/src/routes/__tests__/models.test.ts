@@ -6,9 +6,12 @@ import { modelsApp } from '../models.js';
 vi.mock('../../repo/model.js', () => ({
   listModelsByProvider: vi.fn(),
   getModel: vi.fn(),
+  getModelByProviderAndName: vi.fn(),
   createModel: vi.fn(),
   updateModel: vi.fn(),
   deleteModel: vi.fn(),
+  setModelVisionCapability: vi.fn(),
+  clearModelVisionCapability: vi.fn(),
 }));
 
 import { listModelsByProvider, getModel, createModel, updateModel, deleteModel } from '../../repo/model.js';

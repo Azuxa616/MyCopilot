@@ -37,7 +37,7 @@ describe('providers route', () => {
   });
 
   it('GET / returns list of providers', async () => {
-    const mockProviders = [{ id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 }];
+    const mockProviders = [{ id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 }];
     vi.mocked(listProviders).mockReturnValue(mockProviders);
 
     const app = createTestApp();
@@ -48,7 +48,7 @@ describe('providers route', () => {
   });
 
   it('POST / creates provider with valid body', async () => {
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
     vi.mocked(createProvider).mockReturnValue(mockProvider);
 
     const app = createTestApp();
@@ -76,14 +76,14 @@ describe('providers route', () => {
   });
 
   it('GET /:id returns provider when found', async () => {
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: '', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: '', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
     vi.mocked(getProvider).mockReturnValue(mockProvider);
 
     const app = createTestApp();
     const res = await app.request('/p1');
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResponse;
-    expect(body.data).toEqual({ ...mockProvider, apiKey: '****' });
+    expect(body.data).toEqual({ ...mockProvider, apiKey: '' });
   });
 
   it('GET /:id returns 404 when not found', async () => {
@@ -97,7 +97,7 @@ describe('providers route', () => {
   });
 
   it('PATCH /:id updates provider', async () => {
-    const updated = { id: 'p1', name: 'Updated', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: '', enabled: true, createdAt: 1, updatedAt: 2 };
+    const updated = { id: 'p1', name: 'Updated', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: '', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 2 };
     vi.mocked(updateProvider).mockReturnValue(updated);
 
     const app = createTestApp();
@@ -108,7 +108,7 @@ describe('providers route', () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResponse;
-    expect(body.data).toEqual({ ...updated, apiKey: '****' });
+    expect(body.data).toEqual({ ...updated, apiKey: '' });
   });
 
   it('PATCH /:id returns 404 when not found', async () => {
@@ -146,7 +146,7 @@ describe('providers route', () => {
   });
 
   it('POST /:id/test returns test result', async () => {
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
     vi.mocked(getProvider).mockReturnValue(mockProvider);
     vi.mocked(testProvider).mockResolvedValue({ success: true, latencyMs: 100 });
 

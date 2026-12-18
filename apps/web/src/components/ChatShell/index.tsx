@@ -2,11 +2,13 @@
 // Contains message input area and conversation display area
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
 // Components
 import Sender from '../Sender'
 import EmptyChatView from './EmptyChatView'
 import LoadingChatView from './LoadingChatView'
 import MessageList from './MessageList'
+import ModelSelectorPopover from './ModelSelectorPopover'
 // Hooks
 import { useMessageVirtualizer } from './hooks/useMessageVirtualizer'
 import { useAutoScroll } from './hooks/useAutoScroll'
@@ -24,6 +26,7 @@ import type { Model, Provider } from '@my-copilot/shared'
 import { showMessageAlert } from '../common/Alert/alertUtils'
 
 export default function ChatShell() {
+  const navigate = useNavigate()
   const selectedSessionId = useSessionStore((state) => state.selectedSessionId)
   const currentSession = useSessionStore((state) => state.currentSession)
   const messagesCache = useSessionStore((state) => state.messagesCache)
@@ -75,20 +78,24 @@ export default function ChatShell() {
   // Model selector state
   const [allModels, setAllModels] = useState<Model[]>([])
   const [providersMap, setProvidersMap] = useState<Record<string, Provider>>({})
+  const [defaultModelId, setDefaultModelId] = useState<string | null>(null)
   const [isLoadingModels, setIsLoadingModels] = useState(false)
 
   const authToken = useConfigStore((state) => state.authToken)
+  const role = useConfigStore((state) => state.role)
 
   const loadModels = useCallback(async () => {
     setIsLoadingModels(true)
     try {
-      // demo 角色（DEMO_TOKEN）访问 /api/providers 会返回 403；模型列表是聊天的关键路径，
-      // 不能因 providers 拉取失败而整体失败——失败时降级为空列表，下拉框仅显示模型名。
-      const [models, providers] = await Promise.all([
+      // demo 角色（DEMO_TOKEN）访问 /api/providers 会返回 403；模型列表与默认模型接口是聊天的关键路径，
+      // 不能因 providers 拉取失败而整体失败——失败时降级为空列表，选择器仍可正常按可用模型展示。
+      const [models, providers, defaultSetting] = await Promise.all([
         api.fetchAllModels(),
         api.fetchProviders().catch(() => [] as Provider[]),
+        api.fetchDefaultModel().catch(() => ({ modelId: null })),
       ])
       setAllModels(models)
+      setDefaultModelId(defaultSetting.modelId)
       const map: Record<string, Provider> = {}
       for (const p of providers) {
         map[p.id] = p
@@ -106,29 +113,45 @@ export default function ChatShell() {
   // this effect re-fires and populates the model dropdown.
   useEffect(() => {
     if (!authToken) return
-    loadModels()
+    void loadModels()
   }, [authToken, loadModels])
 
-  // Auto-select first model when models load and no model is selected
+  // Auto-select global default model (or fallback to first enabled model) when none is selected.
+  // Covers both NEW_SESSION_SENTINEL and initial zero-session state (selectedSessionId === '').
   useEffect(() => {
-    if (allModels.length > 0 && !currentSession?.modelId && !pendingModelId) {
-      const firstModelId = allModels[0].id
-      if (selectedSessionId === NEW_SESSION_SENTINEL) {
-        setPendingModelId(firstModelId)
-      } else if (selectedSessionId) {
-        updateSession(selectedSessionId, { modelId: firstModelId })
-      }
-    }
-  }, [allModels, currentSession?.modelId, pendingModelId, selectedSessionId, setPendingModelId, updateSession])
+    if (allModels.length === 0) return
+    const preferredModelId =
+      defaultModelId && allModels.some((m) => m.id === defaultModelId)
+        ? defaultModelId
+        : allModels[0]!.id
 
-  // Effective model ID: pending for new session, bound model for existing session
-  const effectiveModelId = selectedSessionId === NEW_SESSION_SENTINEL
+    const isPendingOrEmpty = !selectedSessionId || selectedSessionId === NEW_SESSION_SENTINEL
+    if (isPendingOrEmpty) {
+      if (!pendingModelId || !allModels.some((m) => m.id === pendingModelId)) {
+        setPendingModelId(preferredModelId)
+      }
+    } else if (!currentSession?.modelId) {
+      void updateSession(selectedSessionId, { modelId: preferredModelId })
+    }
+  }, [
+    allModels,
+    defaultModelId,
+    currentSession?.modelId,
+    pendingModelId,
+    selectedSessionId,
+    setPendingModelId,
+    updateSession,
+  ])
+
+  // Effective model ID: pending for initial/new session, bound model for existing session
+  const isPendingOrEmptySession = !selectedSessionId || selectedSessionId === NEW_SESSION_SENTINEL
+  const effectiveModelId = isPendingOrEmptySession
     ? pendingModelId
     : currentSession?.modelId
 
   const handleModelChange = async (modelId: string) => {
     try {
-      if (selectedSessionId === NEW_SESSION_SENTINEL) {
+      if (isPendingOrEmptySession) {
         setPendingModelId(modelId || null)
       } else if (selectedSessionId) {
         await updateSession(selectedSessionId, { modelId: modelId || null })
@@ -175,9 +198,9 @@ export default function ChatShell() {
     setActiveJobId(null)
   }, [job, selectedSessionId, loadSessionMessages, setActiveJobId])
 
-  const hasNoModel = selectedSessionId === NEW_SESSION_SENTINEL
-    ? !pendingModelId
-    : !!currentSession && currentSession.modelId === null
+  const hasNoModel = isPendingOrEmptySession
+    ? !pendingModelId || allModels.length === 0
+    : (!!currentSession && currentSession.modelId === null) || allModels.length === 0
 
   // Status text for the background job progress bar.
   const jobStatusText = error
@@ -203,28 +226,18 @@ export default function ChatShell() {
       {/* Model selector bar */}
       <div className="shrink-0 px-4 py-2 border-b border-border-base bg-bg-elevated flex items-center gap-3">
         <span className="text-sm text-text-secondary shrink-0">模型</span>
-        {isLoadingModels ? (
-          <span className="text-sm text-text-tertiary">加载中...</span>
-        ) : (
-          <select
-            value={effectiveModelId || ''}
-            onChange={(e) => handleModelChange(e.target.value)}
-            className="flex-1 min-w-0 max-w-xs px-3 py-1.5 text-sm text-text-primary bg-bg-primary border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all"
-          >
-            <option value="">请选择模型</option>
-            {allModels.map((model) => {
-              const provider = providersMap[model.providerId]
-              const label = provider
-                ? `${provider.name} / ${model.displayName || model.name}`
-                : model.displayName || model.name
-              return (
-                <option key={model.id} value={model.id}>
-                  {label}
-                </option>
-              )
-            })}
-          </select>
-        )}
+        <ModelSelectorPopover
+          models={allModels}
+          providersMap={providersMap}
+          selectedModelId={effectiveModelId}
+          defaultModelId={defaultModelId}
+          loading={isLoadingModels}
+          canManageProviders={role !== 'demo'}
+          onSelect={(modelId) => {
+            void handleModelChange(modelId)
+          }}
+          onOpenSettings={() => navigate('/settings/providers')}
+        />
       </div>
 
       {/* Background job progress bar (async send mode) */}
@@ -240,13 +253,21 @@ export default function ChatShell() {
         {!selectedSessionId || !currentSession || messages.length === 0 ? (
           <div className="flex flex-col h-full">
             {hasNoModel && (
-              <div className="shrink-0 px-4 py-3 bg-warning-50 border-b border-warning-200 text-sm text-warning-700">
-                {selectedSessionId === NEW_SESSION_SENTINEL
-                  ? '请先选择模型再开始对话，或前往配置'
-                  : '当前 session 未绑定模型，请选择或'}
-                <a href="/settings/providers" className="underline font-medium ml-1" onClick={(e) => { e.preventDefault(); window.location.href = '/settings/providers'; }}>
-                  前往配置
-                </a>
+              <div className="shrink-0 px-4 py-3 bg-warning/10 border-b border-warning-light text-sm text-warning-dark flex items-center justify-between gap-2">
+                <span>
+                  {selectedSessionId === NEW_SESSION_SENTINEL
+                    ? '暂无可用模型或尚未选择模型，请先配置模型服务再开始对话。'
+                    : '当前会话未绑定可用模型，请选择模型或前往配置。'}
+                </span>
+                {role !== 'demo' && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings/providers')}
+                    className="px-3 py-1 text-xs font-medium rounded-lg bg-primary-500 text-text-inverse hover:bg-primary-600 transition-colors shrink-0"
+                  >
+                    前往配置
+                  </button>
+                )}
               </div>
             )}
             <EmptyChatView />
@@ -256,11 +277,17 @@ export default function ChatShell() {
         ) : (
           <div className="flex flex-col h-full justify-between items-center gap-6 w-full pb-6">
             {hasNoModel && (
-              <div className="shrink-0 px-4 py-3 w-full bg-warning-50 border-b border-warning-200 text-sm text-warning-700">
-                当前 session 未绑定模型，请选择或
-                <a href="/settings/providers" className="underline font-medium ml-1" onClick={(e) => { e.preventDefault(); window.location.href = '/settings/providers'; }}>
-                  前往配置
-                </a>
+              <div className="shrink-0 px-4 py-3 w-full bg-warning/10 border-b border-warning-light text-sm text-warning-dark flex items-center justify-between gap-2">
+                <span>当前会话未绑定可用模型，请选择模型或前往配置。</span>
+                {role !== 'demo' && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings/providers')}
+                    className="px-3 py-1 text-xs font-medium rounded-lg bg-primary-500 text-text-inverse hover:bg-primary-600 transition-colors shrink-0"
+                  >
+                    前往配置
+                  </button>
+                )}
               </div>
             )}
             <MessageList

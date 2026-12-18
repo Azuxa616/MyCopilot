@@ -37,7 +37,7 @@ src/
 | Add an API endpoint client | new/matching file in `api/real/`, re-exported via `real.ts` |
 | Streaming parse | `utils/streamUtils.ts`, store handlers in `store/stream-handlers.ts` |
 | State change | `store/*Store.ts` (Zustand) |
-| Provider / model / token forms | `components/ProviderFormModal.tsx`, `ModelFormModal.tsx`, `TokenModal.tsx` |
+| Provider / model / token forms | `components/providers/ProviderWorkbench.tsx`, `components/providers/PresetPickerModal.tsx`, `ModelFormModal.tsx`, `TokenModal.tsx` |
 | Global styles, tokens | `index.css` |
 
 ## CONVENTIONS

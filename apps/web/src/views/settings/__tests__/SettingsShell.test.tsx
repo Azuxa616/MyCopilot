@@ -68,6 +68,48 @@ describe('SettingsShell', () => {
 
     // 子路由内容已渲染
     expect(container.querySelector('[data-testid="page"]')?.textContent).toBe('mcps')
+    expect(container.querySelector('[data-testid="settings-main-standard"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="settings-main-workbench"]')).toBeNull()
+    unmount()
+  })
+
+  it('/settings/providers 与 /settings/providers/:id 放宽为宽幅主从双栏容器，其余分类保持 max-w-4xl', async () => {
+    for (const entry of ['/settings/providers', '/settings/providers/p1']) {
+      const { container, unmount } = await renderAsync(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/settings" element={<SettingsShell />}>
+              <Route path="providers" element={<div data-testid="page">providers</div>} />
+              <Route path="providers/:id" element={<div data-testid="page">provider-detail</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+      expect(container.querySelector('[data-testid="settings-main-workbench"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="settings-main-standard"]')).toBeNull()
+      const rootShell = container.firstElementChild
+      expect(rootShell?.className).toContain('flex-col')
+      expect(rootShell?.className).toContain('md:flex-row')
+      const aside = container.querySelector('aside')
+      expect(aside?.className).toContain('md:w-16')
+      expect(aside?.className).toContain('lg:w-64')
+      const active = container.querySelector('nav button[aria-current="page"] span')
+      expect(active?.textContent).toBe('模型服务')
+      unmount()
+    }
+
+    const { container, unmount } = await renderAsync(
+      <MemoryRouter initialEntries={['/settings/general']}>
+        <Routes>
+          <Route path="/settings" element={<SettingsShell />}>
+            <Route path="general" element={<div data-testid="page">general</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    const standardMain = container.querySelector('[data-testid="settings-main-standard"]')
+    expect(standardMain).not.toBeNull()
+    expect(standardMain?.querySelector('.max-w-4xl')).not.toBeNull()
     unmount()
   })
 
