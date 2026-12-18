@@ -116,7 +116,8 @@ export default function ChatShell() {
     void loadModels()
   }, [authToken, loadModels])
 
-  // Auto-select global default model (or fallback to first enabled model) when none is selected
+  // Auto-select global default model (or fallback to first enabled model) when none is selected.
+  // Covers both NEW_SESSION_SENTINEL and initial zero-session state (selectedSessionId === '').
   useEffect(() => {
     if (allModels.length === 0) return
     const preferredModelId =
@@ -124,11 +125,12 @@ export default function ChatShell() {
         ? defaultModelId
         : allModels[0]!.id
 
-    if (selectedSessionId === NEW_SESSION_SENTINEL) {
+    const isPendingOrEmpty = !selectedSessionId || selectedSessionId === NEW_SESSION_SENTINEL
+    if (isPendingOrEmpty) {
       if (!pendingModelId || !allModels.some((m) => m.id === pendingModelId)) {
         setPendingModelId(preferredModelId)
       }
-    } else if (selectedSessionId && !currentSession?.modelId) {
+    } else if (!currentSession?.modelId) {
       void updateSession(selectedSessionId, { modelId: preferredModelId })
     }
   }, [
@@ -141,14 +143,15 @@ export default function ChatShell() {
     updateSession,
   ])
 
-  // Effective model ID: pending for new session, bound model for existing session
-  const effectiveModelId = selectedSessionId === NEW_SESSION_SENTINEL
+  // Effective model ID: pending for initial/new session, bound model for existing session
+  const isPendingOrEmptySession = !selectedSessionId || selectedSessionId === NEW_SESSION_SENTINEL
+  const effectiveModelId = isPendingOrEmptySession
     ? pendingModelId
     : currentSession?.modelId
 
   const handleModelChange = async (modelId: string) => {
     try {
-      if (selectedSessionId === NEW_SESSION_SENTINEL) {
+      if (isPendingOrEmptySession) {
         setPendingModelId(modelId || null)
       } else if (selectedSessionId) {
         await updateSession(selectedSessionId, { modelId: modelId || null })
@@ -195,7 +198,7 @@ export default function ChatShell() {
     setActiveJobId(null)
   }, [job, selectedSessionId, loadSessionMessages, setActiveJobId])
 
-  const hasNoModel = selectedSessionId === NEW_SESSION_SENTINEL
+  const hasNoModel = isPendingOrEmptySession
     ? !pendingModelId || allModels.length === 0
     : (!!currentSession && currentSession.modelId === null) || allModels.length === 0
 

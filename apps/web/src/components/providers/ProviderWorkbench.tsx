@@ -77,14 +77,17 @@ function getProviderAbbr(provider: { name: string; presetId?: string }): string 
 
 function isLocalBaseUrl(url: string): boolean {
   try {
-    const host = new URL(url.trim()).hostname.toLowerCase()
+    const host = new URL(url.trim()).hostname.toLowerCase().replace(/\.+$/, '')
     return (
       host === 'localhost' ||
+      host.endsWith('.localhost') ||
       host === '127.0.0.1' ||
+      host.startsWith('127.') ||
       host === '[::1]' ||
       host === '::1' ||
       host.startsWith('192.168.') ||
-      host.startsWith('10.')
+      host.startsWith('10.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
     )
   } catch {
     return false
@@ -209,6 +212,16 @@ export function ProviderWorkbench() {
   const baseUrlInputRef = useRef<HTMLInputElement>(null)
   const apiKeyInputRef = useRef<HTMLInputElement>(null)
 
+  // Track hydrated provider ID & async request sequences to prevent dirty-form wipes and stale race writes
+  const hydratedProviderIdRef = useRef<string | null>(null)
+  const testSeqRef = useRef(0)
+  const fetchSeqRef = useRef(0)
+  const activeContextKey = draft ? `draft:${draft.presetId}` : (selectedId ?? '')
+  const activeContextKeyRef = useRef(activeContextKey)
+  useEffect(() => {
+    activeContextKeyRef.current = activeContextKey
+  }, [activeContextKey])
+
   const selectedProvider = useMemo(
     () => (draft ? null : providers.find((p) => p.id === selectedId) ?? null),
     [draft, providers, selectedId],
@@ -266,14 +279,17 @@ export function ProviderWorkbench() {
     void loadInitialData()
   }, [loadInitialData])
 
-  // Sync route :id or auto-select first enabled/existing provider once loaded
+  // Sync route :id or auto-select first enabled/existing provider once loaded.
+  // Only hydrate form when the selected provider ID actually changes (never wipe unsaved edits
+  // when toggling a provider Switch in the left pane).
   useEffect(() => {
     if (draft) return
     if (routeProviderId) {
       setSelectedId(routeProviderId)
       setMobileDetailOpen(true)
       const matched = providers.find((p) => p.id === routeProviderId)
-      if (matched) {
+      if (matched && hydratedProviderIdRef.current !== matched.id) {
+        hydratedProviderIdRef.current = matched.id
         setForm(createFormFromProvider(matched))
         setTestResult(null)
         setFormError(null)
@@ -281,6 +297,7 @@ export function ProviderWorkbench() {
       return
     }
     if (providers.length === 0) {
+      hydratedProviderIdRef.current = null
       setSelectedId(null)
       setForm(null)
       return
@@ -288,6 +305,7 @@ export function ProviderWorkbench() {
     const currentStillExists = selectedId && providers.some((p) => p.id === selectedId)
     if (!currentStillExists) {
       const firstPreferred = providers.find((p) => p.enabled) ?? providers[0]!
+      hydratedProviderIdRef.current = firstPreferred.id
       setSelectedId(firstPreferred.id)
       setForm(createFormFromProvider(firstPreferred))
       setTestResult(null)
@@ -298,6 +316,7 @@ export function ProviderWorkbench() {
   // Ensure form stays hydrated when selectedProvider arrives after initial route mount
   useEffect(() => {
     if (!draft && selectedProvider && !form) {
+      hydratedProviderIdRef.current = selectedProvider.id
       setForm(createFormFromProvider(selectedProvider))
     }
   }, [draft, selectedProvider, form])
@@ -329,6 +348,12 @@ export function ProviderWorkbench() {
   )
 
   const handleSelectProvider = (provider: Provider) => {
+    testSeqRef.current += 1
+    fetchSeqRef.current += 1
+    activeContextKeyRef.current = provider.id
+    setTestingConnection(false)
+    setFetchingRemoteModels(false)
+    hydratedProviderIdRef.current = provider.id
     setDraft(null)
     setSelectedId(provider.id)
     setForm(createFormFromProvider(provider))
@@ -344,6 +369,12 @@ export function ProviderWorkbench() {
   }
 
   const handleSelectPreset = (preset: ProviderPreset) => {
+    testSeqRef.current += 1
+    fetchSeqRef.current += 1
+    activeContextKeyRef.current = `draft:${preset.id}`
+    setTestingConnection(false)
+    setFetchingRemoteModels(false)
+    hydratedProviderIdRef.current = null
     setDraft({ presetId: preset.id, label: preset.label })
     setSelectedId(null)
     setForm(createFormFromPreset(preset))
@@ -370,15 +401,21 @@ export function ProviderWorkbench() {
   }
 
   const handleDiscardDraft = () => {
+    testSeqRef.current += 1
+    fetchSeqRef.current += 1
+    setTestingConnection(false)
+    setFetchingRemoteModels(false)
     setDraft(null)
     setTestResult(null)
     setFormError(null)
     const fallback = providers.find((p) => p.enabled) ?? providers[0]
     if (fallback) {
+      hydratedProviderIdRef.current = fallback.id
       setSelectedId(fallback.id)
       setForm(createFormFromProvider(fallback))
       navigate(`/settings/providers/${fallback.id}`, { replace: true })
     } else {
+      hydratedProviderIdRef.current = null
       setSelectedId(null)
       setForm(null)
       navigate('/settings/providers', { replace: true })
@@ -423,6 +460,7 @@ export function ProviderWorkbench() {
         })
         setProviders((prev) => [created, ...prev])
         setModelsByProvider((prev) => ({ ...prev, [created.id]: [] }))
+        hydratedProviderIdRef.current = created.id
         setDraft(null)
         setSelectedId(created.id)
         setForm(createFormFromProvider(created))
@@ -494,6 +532,9 @@ export function ProviderWorkbench() {
     setFormError(null)
     setTestingConnection(true)
     setTestResult(null)
+    const reqSeq = ++testSeqRef.current
+    const ctxKey = activeContextKeyRef.current
+    const testedProviderId = selectedProvider?.id
     try {
       const result = await api.testDraftProvider({
         type: form.type,
@@ -502,27 +543,35 @@ export function ProviderWorkbench() {
         clearApiKey: form.clearApiKey || undefined,
         apiPathMode: form.apiPathMode,
         extraHeaders: headerValidation.record,
-        providerId: selectedProvider?.id,
+        providerId: testedProviderId,
       })
+      if (reqSeq !== testSeqRef.current || ctxKey !== activeContextKeyRef.current) {
+        return
+      }
       setTestResult(result)
-      if (selectedProvider) {
+      if (testedProviderId) {
         setHealthByProvider((prev) => ({
           ...prev,
-          [selectedProvider.id]: result.success ? 'ok' : 'error',
+          [testedProviderId]: result.success ? 'ok' : 'error',
         }))
       }
     } catch (error) {
+      if (reqSeq !== testSeqRef.current || ctxKey !== activeContextKeyRef.current) {
+        return
+      }
       const fallback: ProviderTestResult = {
         success: false,
         errorClass: 'unknown',
         message: error instanceof Error ? error.message : '连接探测失败',
       }
       setTestResult(fallback)
-      if (selectedProvider) {
-        setHealthByProvider((prev) => ({ ...prev, [selectedProvider.id]: 'error' }))
+      if (testedProviderId) {
+        setHealthByProvider((prev) => ({ ...prev, [testedProviderId]: 'error' }))
       }
     } finally {
-      setTestingConnection(false)
+      if (reqSeq === testSeqRef.current && ctxKey === activeContextKeyRef.current) {
+        setTestingConnection(false)
+      }
     }
   }
 
@@ -542,6 +591,8 @@ export function ProviderWorkbench() {
       return
     }
 
+    const reqSeq = ++fetchSeqRef.current
+    const ctxKey = activeContextKeyRef.current
     setFetchModalOpen(true)
     setFetchingRemoteModels(true)
     setRemoteModelsError(null)
@@ -560,11 +611,19 @@ export function ProviderWorkbench() {
               extraHeaders: headerValidation.record,
               providerId: selectedProvider?.id,
             })
+      if (reqSeq !== fetchSeqRef.current || ctxKey !== activeContextKeyRef.current) {
+        return
+      }
       setRemoteModels(items)
     } catch (error) {
+      if (reqSeq !== fetchSeqRef.current || ctxKey !== activeContextKeyRef.current) {
+        return
+      }
       setRemoteModelsError(error instanceof Error ? error.message : '拉取远端模型失败')
     } finally {
-      setFetchingRemoteModels(false)
+      if (reqSeq === fetchSeqRef.current && ctxKey === activeContextKeyRef.current) {
+        setFetchingRemoteModels(false)
+      }
     }
   }
 
@@ -615,11 +674,11 @@ export function ProviderWorkbench() {
   // Model CRUD & ops
   const handleModelSubmit = async (
     params: Omit<CreateModelParams, 'providerId'> | UpdateModelParams,
-  ) => {
+  ): Promise<boolean> => {
     let targetProvider = selectedProvider
     if (draft || !targetProvider) {
       targetProvider = await saveCurrentForm()
-      if (!targetProvider) return
+      if (!targetProvider) return false
     }
 
     try {
@@ -643,9 +702,11 @@ export function ProviderWorkbench() {
         }))
         showMessageAlert.success('模型更新成功')
       }
+      return true
     } catch (error) {
       console.error('Failed to save model:', error)
       showMessageAlert.error(error instanceof Error ? error.message : '保存模型失败')
+      return false
     }
   }
 
@@ -726,6 +787,7 @@ export function ProviderWorkbench() {
           setDefaultModelId(null)
         }
         const nextSelected = nextList.find((p) => p.enabled) ?? nextList[0] ?? null
+        hydratedProviderIdRef.current = nextSelected?.id ?? null
         setSelectedId(nextSelected?.id ?? null)
         setForm(nextSelected ? createFormFromProvider(nextSelected) : null)
         navigate(nextSelected ? `/settings/providers/${nextSelected.id}` : '/settings/providers', {
@@ -801,7 +863,7 @@ export function ProviderWorkbench() {
         aria-label="模型服务列表"
         className={`${
           mobileDetailOpen ? 'hidden md:flex' : 'flex'
-        } w-full md:w-[260px] lg:w-[300px] xl:w-[320px] shrink-0 h-full bg-bg-primary border-r border-border-base flex-col overflow-hidden`}
+        } w-full md:w-[240px] lg:w-[300px] xl:w-[320px] shrink-0 h-full bg-bg-primary border-r border-border-base flex-col overflow-hidden`}
       >
         <div className="shrink-0 p-4 border-b border-border-light flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
@@ -855,7 +917,7 @@ export function ProviderWorkbench() {
                     {form.name.trim() || draft.label}
                   </span>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className="px-1.5 py-0.2 text-[10px] rounded-full border border-primary-200 bg-primary-50 text-primary-600 font-medium">
+                    <span className="px-1.5 py-0.5 text-[10px] rounded-full border border-primary-200 bg-primary-50 text-primary-600 font-medium">
                       新建草稿
                     </span>
                     <ProviderTypeBadge type={form.type} />
@@ -909,7 +971,7 @@ export function ProviderWorkbench() {
                       handleSelectProvider(provider)
                     }
                   }}
-                  className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                  className={`p-3 rounded-xl border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                     isSelected
                       ? 'bg-bg-elevated border-primary-400 border-l-[3px] border-l-primary-500 shadow-xs'
                       : 'bg-transparent border-border-light hover:bg-bg-elevated/70 hover:border-border-base'
@@ -983,9 +1045,9 @@ export function ProviderWorkbench() {
           <button
             type="button"
             onClick={() => setMobileDetailOpen(false)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm text-text-secondary hover:text-text-primary rounded-lg hover:bg-bg-hover transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 text-sm text-text-secondary hover:text-text-primary rounded-lg hover:bg-bg-hover transition-colors whitespace-nowrap"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4 shrink-0" />
             返回服务商列表
           </button>
         </div>

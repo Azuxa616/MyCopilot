@@ -9,7 +9,7 @@ import {
   type ProviderType,
 } from '@my-copilot/shared';
 import { getAdapter, ProviderError } from './index.js';
-import { checkProviderUrlSsrf } from './ssrf.js';
+import { checkProviderUrlSsrf, safeProviderFetch, SsrfBlockedError } from './ssrf.js';
 
 export interface ProviderRequestOptions {
   apiPathMode?: ApiPathMode;
@@ -107,11 +107,15 @@ export async function testProvider(
   const timeoutId = setTimeout(() => controller.abort(), 5000);
 
   try {
-    const res = await fetch(modelsUrl, {
-      method: 'GET',
-      headers: buildProbeHeaders(type, apiKey, options?.extraHeaders),
-      signal: controller.signal,
-    });
+    const res = await safeProviderFetch(
+      modelsUrl,
+      {
+        method: 'GET',
+        headers: buildProbeHeaders(type, apiKey, options?.extraHeaders),
+        signal: controller.signal,
+      },
+      { allowLocal: options?.allowLocal },
+    );
 
     clearTimeout(timeoutId);
     const latencyMs = Math.round(performance.now() - start);
@@ -147,6 +151,10 @@ export async function testProvider(
     };
   } catch (err) {
     clearTimeout(timeoutId);
+
+    if (err instanceof SsrfBlockedError) {
+      return { success: false, errorClass: 'network', message: err.message };
+    }
 
     if (err instanceof Error && err.name === 'AbortError') {
       return { success: false, errorClass: 'network', message: 'Request timed out' };
@@ -194,11 +202,15 @@ export async function fetchRemoteModels(
   const timeoutId = setTimeout(() => controller.abort(), 10_000);
 
   try {
-    const res = await fetch(modelsUrl, {
-      method: 'GET',
-      headers: buildProbeHeaders(type, apiKey, options?.extraHeaders),
-      signal: controller.signal,
-    });
+    const res = await safeProviderFetch(
+      modelsUrl,
+      {
+        method: 'GET',
+        headers: buildProbeHeaders(type, apiKey, options?.extraHeaders),
+        signal: controller.signal,
+      },
+      { allowLocal: options?.allowLocal },
+    );
     clearTimeout(timeoutId);
 
     if (!res.ok) {
@@ -232,6 +244,9 @@ export async function fetchRemoteModels(
   } catch (err) {
     clearTimeout(timeoutId);
     if (err instanceof RemoteModelsFetchError) throw err;
+    if (err instanceof SsrfBlockedError) {
+      throw new RemoteModelsFetchError(err.message, 400);
+    }
     if (err instanceof Error && err.name === 'AbortError') {
       throw new RemoteModelsFetchError('拉取远端模型超时（10s）', 504);
     }

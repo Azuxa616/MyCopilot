@@ -109,7 +109,7 @@ export interface CreateModelParams {
 
 export interface UpdateModelParams {
   name?: string;
-  displayName?: string;
+  displayName?: string | null;
   enabled?: boolean;
   sortOrder?: number;
   contextWindow?: number | null;

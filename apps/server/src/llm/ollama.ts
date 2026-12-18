@@ -5,6 +5,7 @@ import type {
   AdapterStreamOptions,
 } from './base.js';
 import { ProviderError } from './base.js';
+import { safeProviderFetch, SsrfBlockedError } from './ssrf.js';
 import { CAPABILITY_VISION_UNSUPPORTED, isVisionCapabilityError } from '../capability/classify.js';
 import { resolveProviderEndpoints, type StreamEvent } from '@my-copilot/shared';
 
@@ -58,7 +59,7 @@ export class OllamaAdapter implements ProviderAdapter {
 
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await safeProviderFetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -67,6 +68,9 @@ export class OllamaAdapter implements ProviderAdapter {
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
+      }
+      if (err instanceof SsrfBlockedError) {
+        throw new ProviderError(err.message, 502);
       }
       throw new ProviderError(
         `Failed to connect to Ollama: ${err instanceof Error ? err.message : String(err)}`,

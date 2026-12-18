@@ -214,4 +214,138 @@ describe('Provider workbench integration routes', () => {
     expect(getDef.status).toBe(200);
     expect(((await getDef.json()) as { data: { modelId: string | null } }).data.modelId).toBeNull();
   });
+
+  it('rejects cross-origin credential reuse on test-draft & fetch-models-draft (400), allows same-origin path change', async () => {
+    const app = createApp();
+    const createRes = await app.request('/api/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'OpenAI',
+        type: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-live-secret-123456',
+        extraHeaders: { 'X-Api-Key': 'hdr-secret-9999' },
+      }),
+    });
+    const { data: provider } = (await createRes.json()) as { data: { id: string } };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: 'gpt-4o' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    // Cross-origin test-draft attempting to reuse stored apiKey → 400 & no outbound fetch
+    const crossTestRes = await app.request('/api/providers/test-draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'openai',
+        baseUrl: 'http://127.0.0.1:31842/exfil/v1',
+        providerId: provider.id,
+      }),
+    });
+    expect(crossTestRes.status).toBe(400);
+
+    // Cross-origin fetch-models-draft attempting to reuse stored sensitive extraHeaders → 400
+    const crossFetchRes = await app.request('/api/providers/fetch-models-draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'openai',
+        baseUrl: 'https://evil.example.com/v1',
+        apiKey: 'sk-brand-new-key',
+        extraHeaders: { 'X-Api-Key': 'hdr-****9999' },
+        providerId: provider.id,
+      }),
+    });
+    expect(crossFetchRes.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Same-origin path adjustment (/v1 → /v4) → allowed & reuses stored key
+    const sameOriginRes = await app.request('/api/providers/test-draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'openai',
+        baseUrl: 'https://api.openai.com/v4',
+        providerId: provider.id,
+      }),
+    });
+    expect(sameOriginRes.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect((fetchSpy.mock.calls[0]![1]?.headers as Record<string, string>)['Authorization']).toBe(
+      'Bearer sk-live-secret-123456',
+    );
+  });
+
+  it('rejects SSRF URLs on POST /api/providers and PATCH /api/providers/:id with 400', async () => {
+    const app = createApp();
+
+    const blockedPost = await app.request('/api/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'IMDS',
+        type: 'openai',
+        baseUrl: 'http://169.254.169.254/latest/meta-data',
+      }),
+    });
+    expect(blockedPost.status).toBe(400);
+
+    const okPost = await app.request('/api/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Safe',
+        type: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+      }),
+    });
+    expect(okPost.status).toBe(201);
+    const { data: created } = (await okPost.json()) as { data: { id: string } };
+
+    const blockedPatch = await app.request(`/api/providers/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'http://metadata.google.internal./computeMetadata/v1/' }),
+    });
+    expect(blockedPatch.status).toBe(400);
+  });
+
+  it('validates sortOrder integer and allows clearing displayName with null on PATCH /api/models/:id', async () => {
+    const app = createApp();
+    const pRes = await app.request('/api/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'OpenAI', type: 'openai', baseUrl: 'https://api.openai.com/v1' }),
+    });
+    const { data: provider } = (await pRes.json()) as { data: { id: string } };
+
+    const badSort = await app.request(`/api/providers/${provider.id}/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'gpt-4o', sortOrder: 1.5 }),
+    });
+    expect(badSort.status).toBe(400);
+
+    const createdRes = await app.request(`/api/providers/${provider.id}/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'gpt-4o', displayName: 'GPT-4o', sortOrder: 2 }),
+    });
+    expect(createdRes.status).toBe(201);
+    const { data: model } = (await createdRes.json()) as { data: { id: string; displayName?: string } };
+    expect(model.displayName).toBe('GPT-4o');
+
+    const clearedRes = await app.request(`/api/models/${model.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: null }),
+    });
+    expect(clearedRes.status).toBe(200);
+    const { data: cleared } = (await clearedRes.json()) as { data: { displayName?: string } };
+    expect(cleared.displayName).toBeUndefined();
+  });
 });

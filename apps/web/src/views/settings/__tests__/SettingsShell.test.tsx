@@ -87,6 +87,12 @@ describe('SettingsShell', () => {
       )
       expect(container.querySelector('[data-testid="settings-main-workbench"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="settings-main-standard"]')).toBeNull()
+      const rootShell = container.firstElementChild
+      expect(rootShell?.className).toContain('flex-col')
+      expect(rootShell?.className).toContain('md:flex-row')
+      const aside = container.querySelector('aside')
+      expect(aside?.className).toContain('md:w-16')
+      expect(aside?.className).toContain('lg:w-64')
       const active = container.querySelector('nav button[aria-current="page"] span')
       expect(active?.textContent).toBe('模型服务')
       unmount()

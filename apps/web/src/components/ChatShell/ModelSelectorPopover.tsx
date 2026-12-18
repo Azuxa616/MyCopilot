@@ -41,6 +41,7 @@ export default function ModelSelectorPopover({
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const optionRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
   // 级联过滤兜底：若已拉取到 providersMap，确保只展示 enabled Provider 下的 enabled Model
   const availableModels = useMemo(() => {
@@ -99,6 +100,17 @@ export default function ModelSelectorPopover({
     flatFilteredModels.length === 0
       ? 0
       : Math.min(activeIndex, flatFilteredModels.length - 1)
+
+  const activeModel = flatFilteredModels[clampedActiveIndex]
+  const activeOptionId = activeModel ? `model-option-${activeModel.id}` : undefined
+
+  useEffect(() => {
+    if (!open || !activeModel) return
+    const el = optionRefs.current[activeModel.id]
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' })
+    }
+  }, [open, activeModel])
 
   useEffect(() => {
     if (!open) return
@@ -274,6 +286,7 @@ export default function ModelSelectorPopover({
                     }}
                     placeholder="搜索模型名称、ID 或服务商..."
                     aria-label="搜索模型"
+                    aria-activedescendant={activeOptionId}
                     className="w-full pl-8 pr-3 py-1.5 text-xs text-text-primary bg-bg-elevated border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
                   />
                 </div>
@@ -283,6 +296,7 @@ export default function ModelSelectorPopover({
               <div
                 role="listbox"
                 aria-label="可用模型列表"
+                aria-activedescendant={activeOptionId}
                 className="max-h-[320px] overflow-y-auto p-1.5 flex flex-col gap-1"
               >
                 {filteredGroups.length === 0 ? (
@@ -305,6 +319,10 @@ export default function ModelSelectorPopover({
                         return (
                           <button
                             key={model.id}
+                            id={`model-option-${model.id}`}
+                            ref={(el) => {
+                              optionRefs.current[model.id] = el
+                            }}
                             type="button"
                             role="option"
                             aria-selected={isSelected}
@@ -324,12 +342,12 @@ export default function ModelSelectorPopover({
                                   {model.displayName || model.name}
                                 </span>
                                 {isVision && (
-                                  <span className="px-1.5 py-0.2 text-[10px] rounded-full border border-primary-200 bg-primary-50 text-primary-600">
+                                  <span className="px-1.5 py-0.5 text-[10px] rounded-full border border-primary-200 bg-primary-50 text-primary-600">
                                     视觉
                                   </span>
                                 )}
                                 {isDefault && (
-                                  <span className="px-1.5 py-0.2 text-[10px] rounded-full border border-warning-light bg-warning/10 text-warning-dark">
+                                  <span className="px-1.5 py-0.5 text-[10px] rounded-full border border-warning-light bg-warning/10 text-warning-dark">
                                     默认
                                   </span>
                                 )}

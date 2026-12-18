@@ -12,9 +12,11 @@ import {
   RemoteModelsFetchError,
   testProvider,
 } from '../llm/tester.js';
+import { checkProviderUrlSsrf } from '../llm/ssrf.js';
 import { successResponse } from '../utils/response.js';
 import {
   isMaskedApiKey,
+  isSensitiveHeaderName,
   maskApiKey,
   maskExtraHeaders,
   mergeExtraHeaders,
@@ -68,9 +70,64 @@ function parseValidatedExtraHeaders(raw: unknown): Record<string, string> | unde
   }
 }
 
+function assertSafeProviderUrl(baseUrl: string): void {
+  const ssrf = checkProviderUrlSsrf(baseUrl);
+  if (!ssrf.allowed) {
+    throw new HttpError(400, ssrf.reason ?? 'Blocked URL');
+  }
+}
+
+/**
+ * Canonical origin tuple for credential-reuse comparison:
+ * protocol + normalized hostname (lowercase, trailing dots stripped) + effective port.
+ */
+function canonicalOrigin(urlStr: string): string | null {
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+    const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+    const port = parsed.port || defaultPort;
+    return `${parsed.protocol}//${host}:${port}`;
+  } catch {
+    return null;
+  }
+}
+
+function willReuseStoredSensitiveHeaders(
+  incomingHeaders: Record<string, string> | undefined,
+  storedHeaders: Record<string, string> | undefined,
+): boolean {
+  if (!storedHeaders) return false;
+  const storedSensitiveByLower = new Map<string, string>();
+  for (const [key, value] of Object.entries(storedHeaders)) {
+    if (isSensitiveHeaderName(key) && value.length > 0) {
+      storedSensitiveByLower.set(key.toLowerCase(), value);
+    }
+  }
+  if (storedSensitiveByLower.size === 0) return false;
+
+  // Omitting extraHeaders reuses all stored headers (including sensitive ones)
+  if (incomingHeaders === undefined) {
+    return true;
+  }
+
+  for (const [key, value] of Object.entries(incomingHeaders)) {
+    if (
+      isSensitiveHeaderName(key) &&
+      isMaskedApiKey(value) &&
+      storedSensitiveByLower.has(key.toLowerCase())
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Resolve effective credentials for draft test / fetch-models endpoints.
- * When `providerId` is supplied, untouched masked apiKey / sensitive headers reuse stored values.
+ * When `providerId` is supplied, untouched masked apiKey / sensitive headers reuse stored values
+ * ONLY if `body.baseUrl` matches the stored provider's canonical origin (prevents exfiltration).
  */
 function resolveDraftCredentials(body: TestDraftProviderParams | FetchModelsDraftParams): {
   type: ProviderType;
@@ -90,6 +147,28 @@ function resolveDraftCredentials(body: TestDraftProviderParams | FetchModelsDraf
   const existingProvider = body.providerId ? getProvider(body.providerId) : undefined;
   if (body.providerId && !existingProvider) {
     throw new HttpError(404, 'Provider not found');
+  }
+
+  const reusingStoredApiKey = Boolean(
+    existingProvider &&
+      existingProvider.apiKey.length > 0 &&
+      !body.clearApiKey &&
+      (typeof body.apiKey !== 'string' || isMaskedApiKey(body.apiKey)),
+  );
+  const reusingStoredHeaders = Boolean(
+    existingProvider &&
+      willReuseStoredSensitiveHeaders(validatedHeaders, existingProvider.extraHeaders),
+  );
+
+  if (existingProvider && (reusingStoredApiKey || reusingStoredHeaders)) {
+    const incomingOrigin = canonicalOrigin(body.baseUrl);
+    const storedOrigin = canonicalOrigin(existingProvider.baseUrl);
+    if (!incomingOrigin || !storedOrigin || incomingOrigin !== storedOrigin) {
+      throw new HttpError(
+        400,
+        '修改服务器地址（跨源）时禁止复用已保存密钥或敏感请求头，请重新输入明文凭证后再测试',
+      );
+    }
   }
 
   let effectiveApiKey = '';
@@ -174,6 +253,7 @@ providersApp.post('/', async (c) => {
   if (body.baseUrl.length > 500) {
     throw new HttpError(400, 'Base URL must be 500 characters or less');
   }
+  assertSafeProviderUrl(body.baseUrl);
   const apiPathMode = validateApiPathMode(body.apiPathMode);
   const extraHeaders = parseValidatedExtraHeaders(body.extraHeaders);
 
@@ -205,8 +285,11 @@ providersApp.patch('/:id', async (c) => {
   if (body.name !== undefined && body.name.length > 100) {
     throw new HttpError(400, 'Name must be 100 characters or less');
   }
-  if (body.baseUrl !== undefined && body.baseUrl.length > 500) {
-    throw new HttpError(400, 'Base URL must be 500 characters or less');
+  if (body.baseUrl !== undefined) {
+    if (body.baseUrl.length > 500) {
+      throw new HttpError(400, 'Base URL must be 500 characters or less');
+    }
+    assertSafeProviderUrl(body.baseUrl);
   }
   const apiPathMode = validateApiPathMode(body.apiPathMode);
   const validatedHeaders = parseValidatedExtraHeaders(body.extraHeaders);

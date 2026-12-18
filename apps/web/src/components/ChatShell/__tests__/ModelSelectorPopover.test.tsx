@@ -113,8 +113,13 @@ describe('ModelSelectorPopover', () => {
     expect(popover.textContent).not.toContain('hidden-model');
     expect(popover.textContent).not.toContain('gpt-disabled');
 
-    // Search filters down to DeepSeek
+    // Keyboard ArrowDown updates aria-activedescendant and Enter selects focused item
     const searchInput = screen.getByLabelText('搜索模型');
+    expect(searchInput.getAttribute('aria-activedescendant')).toBe('model-option-m1');
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    expect(searchInput.getAttribute('aria-activedescendant')).toBe('model-option-m2');
+
+    // Search filters down to DeepSeek
     fireEvent.change(searchInput, { target: { value: 'deepseek' } });
     expect(popover.textContent).toContain('DeepSeek V3');
     expect(popover.textContent).not.toContain('GPT-4o');

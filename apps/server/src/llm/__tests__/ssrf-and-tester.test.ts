@@ -3,6 +3,8 @@ import { checkProviderUrlSsrf } from '../ssrf.js';
 import { testProvider, fetchRemoteModels, testModelChat } from '../tester.js';
 import { OpenAIAdapter } from '../openai.js';
 import { OllamaAdapter } from '../ollama.js';
+import { ProviderError } from '../base.js';
+import { fetchOllamaShowCapabilities, clearOllamaShowCache } from '../../capability/resolve.js';
 import type { Provider } from '@my-copilot/shared';
 
 const originalEnv = { ...process.env };
@@ -28,18 +30,27 @@ describe('checkProviderUrlSsrf (localized-friendly SSRF)', () => {
     vi.restoreAllMocks();
   });
 
-  it('always blocks non-http(s), 0.0.0.0, [::], link-local and cloud metadata', () => {
+  it('always blocks non-http(s), 0.0.0.0/8, [::], fe80::/10, AWS IPv6 IMDS, IPv4-compatible/mapped metadata, and trailing-dot metadata FQDNs', () => {
     const alwaysBlocked = [
       'file:///etc/passwd',
       'ftp://example.com',
       'http://0.0.0.0:8080',
+      'http://0.1.2.3/',
       'http://[::]:8080',
       'http://169.254.169.254/latest/meta-data/',
       'http://[fe80::1]/',
+      'http://[fe81::1]/',
+      'http://[febf::1]/',
+      'http://[fd00:ec2::254]/',
+      'http://[::169.254.169.254]/',
+      'http://[::ffff:169.254.169.254]/',
+      'http://[::0.1.2.3]/',
       'http://metadata.google.internal/computeMetadata/v1/',
+      'http://metadata.google.internal./computeMetadata/v1/',
+      'http://metadata.goog./',
     ];
     for (const url of alwaysBlocked) {
-      expect(checkProviderUrlSsrf(url, { allowLocal: true }).allowed).toBe(false);
+      expect(checkProviderUrlSsrf(url, { allowLocal: true }).allowed, url).toBe(false);
     }
   });
 
@@ -59,16 +70,20 @@ describe('checkProviderUrlSsrf (localized-friendly SSRF)', () => {
     }
   });
 
-  it('strictly blocks localhost and private IPs when DEMO_MODE=1 or ALLOW_LOCAL_PROVIDERS=0', () => {
+  it('strictly blocks localhost (including trailing-dot and IPv4-compatible IPv6) and private IPs when DEMO_MODE=1 or ALLOW_LOCAL_PROVIDERS=0', () => {
     process.env.DEMO_MODE = '1';
     expect(checkProviderUrlSsrf('http://localhost:11434').allowed).toBe(false);
+    expect(checkProviderUrlSsrf('http://localhost.:11434/').allowed).toBe(false);
     expect(checkProviderUrlSsrf('http://127.0.0.1:1234/v1').allowed).toBe(false);
+    expect(checkProviderUrlSsrf('http://[::127.0.0.1]:11434/').allowed).toBe(false);
     expect(checkProviderUrlSsrf('http://192.168.1.10:8000/v1').allowed).toBe(false);
     expect(checkProviderUrlSsrf('https://api.openai.com/v1').allowed).toBe(true);
 
     delete process.env.DEMO_MODE;
     process.env.ALLOW_LOCAL_PROVIDERS = '0';
     expect(checkProviderUrlSsrf('http://localhost:11434').allowed).toBe(false);
+    expect(checkProviderUrlSsrf('http://localhost.:11434/').allowed).toBe(false);
+    expect(checkProviderUrlSsrf('http://[::127.0.0.1]:11434/').allowed).toBe(false);
     expect(checkProviderUrlSsrf('http://10.0.0.1:8000').allowed).toBe(false);
   });
 });
@@ -226,5 +241,87 @@ describe('testProvider, fetchRemoteModels, and testModelChat', () => {
     }
     expect(fetchSpy.mock.calls[1]![0]).toBe('http://localhost:11434/api/chat');
     expect((fetchSpy.mock.calls[1]![1]?.headers as Record<string, string>)['X-Ollama-Tag']).toBe('dev');
+  });
+
+  it('rejects HTTP 302 redirects (redirect: manual) across tester, fetchRemoteModels, adapters, and ollama /api/show', async () => {
+    clearOllamaShowCache();
+    const redirectResponse = () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: 'http://169.254.169.254/latest/meta-data/' },
+      });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => redirectResponse());
+
+    const testRes = await testProvider('openai', 'https://api.openai.com/v1', 'sk-test');
+    expect(testRes.success).toBe(false);
+    expect(testRes.errorClass).toBe('network');
+    expect(testRes.message).toMatch(/redirect/i);
+    expect(fetchSpy.mock.calls[0]![1]?.redirect).toBe('manual');
+
+    await expect(
+      fetchRemoteModels('openai', 'https://api.openai.com/v1', 'sk-test'),
+    ).rejects.toThrow(/redirect/i);
+
+    const openai = new OpenAIAdapter();
+    await expect(async () => {
+      for await (const _e of openai.chatCompletionStream(
+        [{ role: 'user', content: 'hi' }],
+        { baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4o' },
+      )) {
+        void _e;
+      }
+    }).rejects.toMatchObject({ name: 'ProviderError', statusCode: 502 });
+
+    const ollama = new OllamaAdapter();
+    await expect(async () => {
+      for await (const _e of ollama.chatCompletionStream(
+        [{ role: 'user', content: 'hi' }],
+        { baseUrl: 'https://ollama.example.com', model: 'llama3' },
+      )) {
+        void _e;
+      }
+    }).rejects.toMatchObject({ name: 'ProviderError', statusCode: 502 });
+
+    await expect(
+      fetchOllamaShowCapabilities(
+        makeProvider({ type: 'ollama', baseUrl: 'https://ollama.example.com' }),
+        'llava',
+      ),
+    ).rejects.toMatchObject({ name: 'ProviderError', statusCode: 502 });
+  });
+
+  it('blocks SSRF URLs directly in OpenAIAdapter, OllamaAdapter, and fetchOllamaShowCapabilities before calling fetch', async () => {
+    clearOllamaShowCache();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const openai = new OpenAIAdapter();
+    await expect(async () => {
+      for await (const _e of openai.chatCompletionStream(
+        [{ role: 'user', content: 'hi' }],
+        { baseUrl: 'http://169.254.169.254/latest/meta-data', apiKey: 'sk-test', model: 'gpt-4o' },
+      )) {
+        void _e;
+      }
+    }).rejects.toThrow(ProviderError);
+
+    const ollama = new OllamaAdapter();
+    await expect(async () => {
+      for await (const _e of ollama.chatCompletionStream(
+        [{ role: 'user', content: 'hi' }],
+        { baseUrl: 'http://[fd00:ec2::254]', model: 'llama3' },
+      )) {
+        void _e;
+      }
+    }).rejects.toThrow(ProviderError);
+
+    await expect(
+      fetchOllamaShowCapabilities(
+        makeProvider({ type: 'ollama', baseUrl: 'http://metadata.google.internal.' }),
+        'llava',
+      ),
+    ).rejects.toThrow(ProviderError);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

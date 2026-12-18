@@ -44,6 +44,14 @@ function validateOptionalPositiveInt(value: unknown, fieldName: string): number 
   return value;
 }
 
+function validateOptionalInt(value: unknown, fieldName: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new HttpError(400, `${fieldName} must be an integer`);
+  }
+  return value;
+}
+
 function applyInitialVisionCatalog(model: Model): Model {
   if (matchVisionCatalog(model.name) === 'yes') {
     return setModelVisionCapability(model.id, 'yes', 'catalog') ?? model;
@@ -99,12 +107,18 @@ modelsApp.post('/batch', async (c) => {
         name,
         ...(displayName ? { displayName } : {}),
         enabled: item.enabled ?? true,
-        ...(typeof item.sortOrder === 'number' ? { sortOrder: item.sortOrder } : {}),
-        ...(typeof item.contextWindow === 'number' && item.contextWindow > 0
-          ? { contextWindow: Math.floor(item.contextWindow) }
+        ...(typeof item.sortOrder === 'number' && Number.isInteger(item.sortOrder)
+          ? { sortOrder: item.sortOrder }
           : {}),
-        ...(typeof item.maxOutputTokens === 'number' && item.maxOutputTokens > 0
-          ? { maxOutputTokens: Math.floor(item.maxOutputTokens) }
+        ...(typeof item.contextWindow === 'number' &&
+        Number.isInteger(item.contextWindow) &&
+        item.contextWindow > 0
+          ? { contextWindow: item.contextWindow }
+          : {}),
+        ...(typeof item.maxOutputTokens === 'number' &&
+        Number.isInteger(item.maxOutputTokens) &&
+        item.maxOutputTokens > 0
+          ? { maxOutputTokens: item.maxOutputTokens }
           : {}),
       });
       existingNames.add(name);
@@ -138,6 +152,7 @@ modelsApp.post('/', async (c) => {
   if (body.displayName && body.displayName.length > 100) {
     throw new HttpError(400, 'Display name must be 100 characters or less');
   }
+  validateOptionalInt(body.sortOrder, 'sortOrder');
   validateOptionalPositiveInt(body.contextWindow, 'contextWindow');
   validateOptionalPositiveInt(body.maxOutputTokens, 'maxOutputTokens');
 
@@ -173,9 +188,10 @@ function handleUpdateModelRequest(id: string, body: UpdateModelParams): Model {
   if (body.name !== undefined && body.name.length > 100) {
     throw new HttpError(400, 'Name must be 100 characters or less');
   }
-  if (body.displayName !== undefined && body.displayName.length > 100) {
+  if (typeof body.displayName === 'string' && body.displayName.length > 100) {
     throw new HttpError(400, 'Display name must be 100 characters or less');
   }
+  validateOptionalInt(body.sortOrder, 'sortOrder');
   validateOptionalPositiveInt(body.contextWindow, 'contextWindow');
   validateOptionalPositiveInt(body.maxOutputTokens, 'maxOutputTokens');
 

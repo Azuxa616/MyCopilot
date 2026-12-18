@@ -34,7 +34,7 @@ export default function PresetPickerModal({
                 onSelect(preset)
                 onOpenChange(false)
               }}
-              className="group flex flex-col items-start gap-2 p-3.5 text-left rounded-xl border border-border-base bg-bg-primary hover:border-primary-400 hover:bg-bg-elevated transition-all"
+              className="group flex flex-col items-start gap-2 p-3.5 text-left rounded-xl border border-border-base bg-bg-primary hover:border-primary-400 hover:bg-bg-elevated transition-colors"
             >
               <div className="w-full flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">

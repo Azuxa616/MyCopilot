@@ -8,6 +8,7 @@ import type {
 import { matchVisionCatalog, resolveProviderEndpoints } from '@my-copilot/shared';
 import { setModelVisionCapability } from '../repo/model.js';
 import { ProviderError } from '../llm/index.js';
+import { safeProviderFetch, SsrfBlockedError } from '../llm/ssrf.js';
 
 /** 解析结果：vision = unknown 时无来源标注。 */
 export interface VisionResolution {
@@ -92,12 +93,20 @@ export async function fetchOllamaShowCapabilities(
     ...(provider.extraHeaders ?? {}),
     'Content-Type': 'application/json',
   };
-  const response = await fetch(showUrl!, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ model: modelName }),
-    signal: AbortSignal.timeout(SHOW_TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await safeProviderFetch(showUrl!, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: modelName }),
+      signal: AbortSignal.timeout(SHOW_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err instanceof SsrfBlockedError) {
+      throw new ProviderError(err.message, 502);
+    }
+    throw err;
+  }
   if (!response.ok) {
     throw new ProviderError(`Ollama /api/show failed: HTTP ${response.status}`, 502);
   }

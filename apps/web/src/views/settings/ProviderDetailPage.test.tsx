@@ -324,4 +324,51 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
     expect(confirmSpy).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
   });
+
+  it('在左栏切换任意服务商启停 Switch 时保留当前右栏未保存改动（不清空脏表单）', async () => {
+    const p1 = makeProvider({ id: 'p1', name: 'DeepSeek', enabled: true });
+    const p2 = makeProvider({ id: 'p2', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', enabled: true });
+    renderPage([makeModel()], [p1, p2], '/settings/providers/p1');
+
+    const nameInput = (await screen.findByDisplayValue('DeepSeek')) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'DeepSeek Edited Unsaved' } });
+    expect(nameInput.value).toBe('DeepSeek Edited Unsaved');
+
+    vi.mocked(api.updateProvider).mockResolvedValue({ ...p2, enabled: false });
+    const toggleP2 = screen.getByRole('switch', { name: '启用或停用 OpenAI' });
+    fireEvent.click(toggleP2);
+
+    await waitFor(() => {
+      expect(api.updateProvider).toHaveBeenCalledWith('p2', { enabled: false });
+    });
+    expect((screen.getByDisplayValue('DeepSeek Edited Unsaved') as HTMLInputElement).value).toBe(
+      'DeepSeek Edited Unsaved',
+    );
+  });
+
+  it('快速切换服务商时忽略过期异步连通探测响应（防止串台）', async () => {
+    const p1 = makeProvider({ id: 'p1', name: 'DeepSeek', enabled: true });
+    const p2 = makeProvider({ id: 'p2', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', enabled: true });
+    renderPage([makeModel()], [p1, p2], '/settings/providers/p1');
+    await screen.findByDisplayValue('DeepSeek');
+
+    let resolveSlowTest!: (v: { success: boolean; latencyMs: number }) => void;
+    vi.mocked(api.testDraftProvider).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSlowTest = resolve;
+        }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /测试连通/ }));
+    // Immediately switch to OpenAI before DeepSeek's slow test resolves
+    fireEvent.click(screen.getByText('OpenAI'));
+    await screen.findByDisplayValue('OpenAI');
+
+    // Now resolve the stale test from DeepSeek
+    resolveSlowTest({ success: true, latencyMs: 999 });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(screen.queryByTestId('connection-test-result')).toBeNull();
+  });
 });
