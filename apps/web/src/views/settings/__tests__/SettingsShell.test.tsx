@@ -101,4 +101,24 @@ describe('SettingsShell', () => {
     expect(container.querySelector('[data-testid="probe"]')?.textContent).toBe('/')
     unmount()
   })
+
+  it('外层容器纵向堆叠，≥768px 才横向排列（header 在 main 之上）', async () => {
+    const { container, unmount } = await renderAsync(shellRoutes())
+
+    const shell = container.querySelector('.app-shell') as HTMLElement
+    expect(shell).not.toBeNull()
+    expect(shell.classList.contains('flex-col')).toBe(true)
+    expect(shell.classList.contains('md:flex-row')).toBe(true)
+
+    // 手机（<768px）是纵向堆叠：顶部 header 垫在 main 之前
+    const header = shell.querySelector('header')
+    const main = shell.querySelector('main')
+    expect(header).not.toBeNull()
+    expect(main).not.toBeNull()
+    expect(
+      header!.compareDocumentPosition(main!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    unmount()
+  })
 })

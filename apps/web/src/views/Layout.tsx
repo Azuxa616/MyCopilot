@@ -50,6 +50,10 @@ export function Layout() {
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false)
   // ≥1280px 视为宽屏桌面：侧栏可展开为 256px，折叠按钮可用
   const isDesktopWide = useMediaQuery('(min-width: 1280px)')
+  // ≥768px 桌面布局：抽屉不应存在。用派生值而非 effect 同步 state，
+  // 视口拉宽时抽屉自然消失、滚动锁 effect 的 cleanup 自然复原 body.overflow
+  const isDesktopLayout = useMediaQuery('(min-width: 768px)')
+  const isDrawerVisible = isMobileDrawerOpen && !isDesktopLayout
 
   // Token modal state
   const authToken = useConfigStore((state) => state.authToken)
@@ -91,13 +95,19 @@ export function Layout() {
 
   // 手机抽屉打开时锁定 body 滚动，避免背景页面跟随滚动
   useEffect(() => {
-    if (!isMobileDrawerOpen) return
+    if (!isDrawerVisible) return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
+    // Escape 键关闭抽屉
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsMobileDrawerOpen(false)
+    }
+    document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [isMobileDrawerOpen])
+  }, [isDrawerVisible])
 
   const openMobileDrawer = () => setIsMobileDrawerOpen(true)
   const closeMobileDrawer = () => setIsMobileDrawerOpen(false)
@@ -119,7 +129,7 @@ export function Layout() {
       </main>
 
       {/* 手机抽屉侧栏（<768px）：遮罩 + 左侧滑入面板 */}
-      {isMobileDrawerOpen && (
+      {isDrawerVisible && (
         <div
           className="fixed inset-0 z-40 md:hidden"
           role="dialog"
@@ -133,7 +143,7 @@ export function Layout() {
             onClick={(e) => e.stopPropagation()}
           >
             <Suspense fallback={null}>
-              <Asider isCollapsed={false} />
+              <Asider isCollapsed={false} hideCollapseToggle onNavigate={closeMobileDrawer} />
             </Suspense>
           </div>
         </div>

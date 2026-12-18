@@ -45,7 +45,7 @@ export function SettingsShell() {
   const currentSectionPath = SECTIONS.find((item) => isActive(item.path))?.path ?? 'general'
 
   return (
-    <div className="app-shell flex w-full bg-bg-primary">
+    <div className="app-shell flex flex-col md:flex-row w-full bg-bg-primary">
       {/* 手机（<768px）：顶部一行——返回按钮 + 标题 + 分类下拉 */}
       <header className="md:hidden flex items-center gap-2 px-3 py-2 border-b border-border-base bg-bg-secondary shrink-0">
         <button
