@@ -204,18 +204,28 @@ describe('initDatabase', () => {
     ).toThrow();
   });
 
-  it('8. CHECK constraint on providers.type rejects invalid type', () => {
+  it('8. CHECK constraint on providers.type accepts anthropic/gemini and rejects invalid type', () => {
     setupDb();
     const db = getDb();
 
     const now = Date.now();
+
+    // Native Wave 2 provider types should succeed
+    db.prepare(
+      `INSERT INTO providers (id, name, type, base_url, api_key, enabled, created_at, updated_at)
+       VALUES ('p-anthropic', 'Anthropic', 'anthropic', 'https://api.anthropic.com', '', 1, ?, ?)`,
+    ).run(now, now);
+    db.prepare(
+      `INSERT INTO providers (id, name, type, base_url, api_key, enabled, created_at, updated_at)
+       VALUES ('p-gemini', 'Gemini', 'gemini', 'https://generativelanguage.googleapis.com/v1beta', '', 1, ?, ?)`,
+    ).run(now, now);
 
     // Insert with invalid type should throw
     expect(() =>
       db
         .prepare(
           `INSERT INTO providers (id, name, type, base_url, api_key, enabled, created_at, updated_at)
-           VALUES ('p-invalid', 'Test', 'anthropic', 'https://api.anthropic.com', '', 1, ?, ?)`,
+           VALUES ('p-invalid', 'Test', 'invalid_provider_type', 'https://api.example.com', '', 1, ?, ?)`,
         )
         .run(now, now),
     ).toThrow();

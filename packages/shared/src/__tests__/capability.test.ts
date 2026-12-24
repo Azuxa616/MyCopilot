@@ -24,6 +24,13 @@ describe('matchVisionCatalog', () => {
     expect(matchVisionCatalog('glm-4v-plus')).toBe('yes');
   });
 
+  it('matches confirmed Anthropic Claude and Google Gemini vision families', () => {
+    expect(matchVisionCatalog('claude-3-5-sonnet-20241022')).toBe('yes');
+    expect(matchVisionCatalog('claude-sonnet-4-20250514')).toBe('yes');
+    expect(matchVisionCatalog('gemini-2.5-pro')).toBe('yes');
+    expect(matchVisionCatalog('gemini-2.0-flash')).toBe('yes');
+  });
+
   it('returns undefined for unconfirmed names (宁缺毋滥：漏判优于错判)', () => {
     expect(matchVisionCatalog('gpt-4')).toBeUndefined();      // 非 4o，无 vision 结论
     expect(matchVisionCatalog('deepseek-v4')).toBeUndefined();

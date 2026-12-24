@@ -28,7 +28,7 @@ export default function ExtraHeadersEditor({
 
   const nonEmptyCount = rows.filter((r) => r.key.trim().length > 0).length
   const summaryParts: string[] = []
-  if (type === 'openai' && apiPathMode === 'exact') {
+  if (type !== 'ollama' && apiPathMode === 'exact') {
     summaryParts.push('精确路径')
   }
   if (nonEmptyCount > 0) {
@@ -95,7 +95,7 @@ export default function ExtraHeadersEditor({
       {expanded && (
         <div className="px-3.5 pb-3.5 pt-2 border-t border-border-light flex flex-col gap-4">
           {/* API 路径拼接模式 */}
-          {type === 'openai' && (
+          {type !== 'ollama' && (
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-medium text-text-secondary" htmlFor="api-path-mode-select">
                 路径拼接模式 (API Path Mode)
@@ -106,7 +106,7 @@ export default function ExtraHeadersEditor({
                 onChange={(e) => onApiPathModeChange(e.target.value as ApiPathMode)}
                 className="w-full sm:w-80 px-3 py-1.5 text-xs text-text-primary bg-bg-primary border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
               >
-                <option value="auto">自动识别 (auto) — 智能避开重复 /v1</option>
+                <option value="auto">自动识别 (auto) — 智能补全版本前缀并避免重复拼接</option>
                 <option value="exact">精确地址 (exact) — 直接按输入 Base URL 请求</option>
               </select>
             </div>

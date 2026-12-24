@@ -14,6 +14,8 @@ vi.mock('../../api', () => ({
     testDraftProvider: vi.fn(),
     fetchRemoteModels: vi.fn(),
     fetchRemoteModelsDraft: vi.fn(),
+    exportProviderConfig: vi.fn(),
+    importProviderConfig: vi.fn(),
     fetchModelsByProvider: vi.fn(),
     createModel: vi.fn(),
     batchCreateModels: vi.fn(),
@@ -370,5 +372,165 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
     await new Promise((r) => setTimeout(r, 20));
 
     expect(screen.queryByTestId('connection-test-result')).toBeNull();
+  });
+
+  it('Wave 2: 支持选择 Anthropic 与 Google Gemini 原生预设并展示实时端点预览与协议说明', async () => {
+    renderPage([makeModel()]);
+    await screen.findByText('deepseek-flash');
+
+    // Select Anthropic Claude native preset
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(await screen.findByText('Anthropic Claude'));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('协议类型') as HTMLSelectElement).value).toBe('anthropic');
+      expect(screen.getByTestId('preview-chat-url').textContent).toBe(
+        'https://api.anthropic.com/v1/messages',
+      );
+      expect(screen.getByTestId('preview-models-url').textContent).toBe(
+        'https://api.anthropic.com/v1/models',
+      );
+      expect(screen.getByTestId('protocol-helper-text').textContent).toContain('x-api-key');
+    });
+
+    // Switch to Google Gemini native preset
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(await screen.findByText('Google Gemini'));
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('协议类型') as HTMLSelectElement).value).toBe('gemini');
+      expect(screen.getByTestId('preview-chat-url').textContent).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse',
+      );
+      expect(screen.getByTestId('preview-models-url').textContent).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/models',
+      );
+      expect(screen.getByTestId('protocol-helper-text').textContent).toContain('x-goog-api-key');
+    });
+  });
+
+  it('Wave 2: 配置导入/导出弹窗默认脱敏导出、勾选明文弹出风险提示、导入展示去重与校验反馈', async () => {
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlMock = vi.fn().mockReturnValue('blob:mock');
+    const revokeObjectUrlMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlMock,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectUrlMock,
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    try {
+      renderPage([makeModel()]);
+      await screen.findByText('deepseek-flash');
+
+      fireEvent.click(screen.getByRole('button', { name: /导入\/导出/ }));
+      expect(await screen.findByText('配置导入 / 导出')).toBeTruthy();
+
+      // 1. Default export: includeSecrets unchecked → calls exportProviderConfig(false)
+      const secretsCheckbox = screen.getByLabelText('包含明文 API Key 与敏感请求头') as HTMLInputElement;
+      expect(secretsCheckbox.checked).toBe(false);
+      expect(screen.queryByTestId('export-secrets-warning')).toBeNull();
+
+      vi.mocked(api.exportProviderConfig).mockResolvedValueOnce({
+        version: 1,
+        exportedAt: 1700000000000,
+        includeSecrets: false,
+        providers: [],
+      });
+      fireEvent.click(screen.getByRole('button', { name: /导出 JSON 文件/ }));
+
+      await waitFor(() => {
+        expect(api.exportProviderConfig).toHaveBeenCalledWith(false);
+        expect(createObjectUrlMock).toHaveBeenCalled();
+      });
+
+      // 2. Check includeSecrets → warning banner appears & calls exportProviderConfig(true)
+      fireEvent.click(secretsCheckbox);
+      expect(screen.getByTestId('export-secrets-warning')).toBeTruthy();
+
+      vi.mocked(api.exportProviderConfig).mockResolvedValueOnce({
+        version: 1,
+        exportedAt: 1700000000000,
+        includeSecrets: true,
+        providers: [],
+      });
+      fireEvent.click(screen.getByRole('button', { name: /导出 JSON 文件/ }));
+
+      await waitFor(() => {
+        expect(api.exportProviderConfig).toHaveBeenCalledWith(true);
+      });
+
+      // 3. Upload JSON file & confirm import → displays dedup & error summary
+      const importPayload = {
+        version: 1 as const,
+        exportedAt: 1700000000000,
+        includeSecrets: false,
+        providers: [
+          {
+            name: 'Anthropic Claude',
+            type: 'anthropic' as const,
+            baseUrl: 'https://api.anthropic.com',
+            apiKey: '****',
+            enabled: true,
+            apiPathMode: 'auto' as const,
+            models: [{ name: 'claude-sonnet-4-20250514', enabled: true }],
+          },
+        ],
+      };
+      const file = new File([JSON.stringify(importPayload)], 'providers.json', {
+        type: 'application/json',
+      });
+      const fileInput = screen.getByLabelText('选择配置文件');
+      fireEvent.change(fileInput, { target: { files: [file] } });
+
+      expect(await screen.findByTestId('import-file-preview')).toBeTruthy();
+      expect(screen.getByTestId('import-file-preview').textContent).toContain('1 个服务商 / 1 个模型');
+
+      vi.mocked(api.importProviderConfig).mockResolvedValueOnce({
+        importedProviders: 1,
+        skippedProviders: 1,
+        importedModels: 1,
+        skippedModels: 2,
+        errors: [
+          {
+            providerIndex: 1,
+            providerName: 'Blocked',
+            field: 'baseUrl',
+            message: 'Blocked URL',
+          },
+        ],
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /确认导入/ }));
+
+      await waitFor(() => {
+        expect(api.importProviderConfig).toHaveBeenCalledWith(importPayload);
+        const summary = screen.getByTestId('import-result-summary');
+        expect(summary.textContent).toContain('新增服务商：1');
+        expect(summary.textContent).toContain('跳过重复服务商：1');
+        expect(summary.textContent).toContain('Blocked (baseUrl)：Blocked URL');
+      });
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: origCreateObjectURL,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: origRevokeObjectURL,
+      });
+      anchorClickSpy.mockRestore();
+    }
   });
 });

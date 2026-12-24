@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveProviderEndpoints } from '../providerUrl.js';
+import { resolveGeminiModelUrl, resolveProviderEndpoints } from '../providerUrl.js';
 
 describe('resolveProviderEndpoints', () => {
   it('handles empty baseUrl safely', () => {
@@ -79,5 +79,81 @@ describe('resolveProviderEndpoints', () => {
     expect(result.modelsUrl).toBe('http://localhost:11434/api/tags');
     expect(result.showUrl).toBe('http://localhost:11434/api/show');
     expect(result.rule).toBe('ollama-standard');
+  });
+
+  it('resolves anthropic native endpoints in auto and exact modes without double /v1', () => {
+    const autoAppend = resolveProviderEndpoints('anthropic', 'https://api.anthropic.com/', 'auto');
+    expect(autoAppend.chatUrl).toBe('https://api.anthropic.com/v1/messages');
+    expect(autoAppend.modelsUrl).toBe('https://api.anthropic.com/v1/models');
+    expect(autoAppend.rule).toBe('anthropic-auto-append-v1');
+
+    const autoVersioned = resolveProviderEndpoints('anthropic', 'https://api.anthropic.com/v1/', 'auto');
+    expect(autoVersioned.chatUrl).toBe('https://api.anthropic.com/v1/messages');
+    expect(autoVersioned.modelsUrl).toBe('https://api.anthropic.com/v1/models');
+    expect(autoVersioned.rule).toBe('anthropic-auto-version-suffix');
+
+    const autoFull = resolveProviderEndpoints(
+      'anthropic',
+      'https://proxy.example.com/custom/messages/',
+      'auto',
+    );
+    expect(autoFull.chatUrl).toBe('https://proxy.example.com/custom/messages');
+    expect(autoFull.modelsUrl).toBe('https://proxy.example.com/custom/models');
+    expect(autoFull.rule).toBe('anthropic-auto-messages-suffix');
+
+    const exact = resolveProviderEndpoints('anthropic', 'https://proxy.example.com/anthropic', 'exact');
+    expect(exact.chatUrl).toBe('https://proxy.example.com/anthropic');
+    expect(exact.modelsUrl).toBe('https://proxy.example.com/anthropic/models');
+    expect(exact.rule).toBe('anthropic-exact');
+
+    const exactMessages = resolveProviderEndpoints(
+      'anthropic',
+      'https://proxy.example.com/v1/messages',
+      'exact',
+    );
+    expect(exactMessages.chatUrl).toBe('https://proxy.example.com/v1/messages');
+    expect(exactMessages.modelsUrl).toBe('https://proxy.example.com/v1/models');
+    expect(exactMessages.rule).toBe('anthropic-exact-messages-suffix');
+  });
+
+  it('resolves gemini native endpoints and model URLs cleanly', () => {
+    const autoVersioned = resolveProviderEndpoints(
+      'gemini',
+      'https://generativelanguage.googleapis.com/v1beta/',
+      'auto',
+    );
+    expect(autoVersioned.chatUrl).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse',
+    );
+    expect(autoVersioned.modelsUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(autoVersioned.rule).toBe('gemini-auto-version-suffix');
+
+    const autoAppend = resolveProviderEndpoints(
+      'gemini',
+      'https://generativelanguage.googleapis.com',
+      'auto',
+    );
+    expect(autoAppend.modelsUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(autoAppend.rule).toBe('gemini-auto-append-v1beta');
+
+    expect(
+      resolveGeminiModelUrl('https://generativelanguage.googleapis.com/v1beta', 'models/gemini-2.5-flash', {
+        stream: true,
+      }),
+    ).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    );
+    expect(
+      resolveGeminiModelUrl('https://generativelanguage.googleapis.com', 'gemini-2.5-pro', {
+        stream: false,
+      }),
+    ).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent');
+    expect(
+      resolveGeminiModelUrl(
+        'https://proxy.example.com/custom/{model}:streamGenerateContent',
+        'gemini-2.5-flash',
+        { stream: true, apiPathMode: 'exact' },
+      ),
+    ).toBe('https://proxy.example.com/custom/gemini-2.5-flash:streamGenerateContent?alt=sse');
   });
 });

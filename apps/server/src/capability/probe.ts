@@ -127,8 +127,8 @@ export async function probeVisionByChat(
   modelName: string,
   io: ProbeIo = {},
 ): Promise<'yes' | 'no'> {
-  if (provider.type !== 'openai') {
-    throw new Error('probeVisionByChat only supports openai-type providers (ollama 走 /api/show)');
+  if (provider.type === 'ollama') {
+    throw new Error('probeVisionByChat only supports openai/anthropic/gemini providers (ollama 走 /api/show)');
   }
 
   const color = (io.pickColor ?? pickProbeColor)();

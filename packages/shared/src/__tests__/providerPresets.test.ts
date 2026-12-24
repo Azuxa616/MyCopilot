@@ -27,6 +27,16 @@ describe('PROVIDER_PRESETS', () => {
     expect(getProviderPreset('openai')?.requiresApiKey).toBe(true);
   });
 
+  it('configures anthropic and gemini presets with native Wave 2 protocols', () => {
+    const anthropic = getProviderPreset('anthropic');
+    expect(anthropic?.type).toBe('anthropic');
+    expect(anthropic?.defaultBaseUrl).toBe('https://api.anthropic.com');
+
+    const gemini = getProviderPreset('gemini');
+    expect(gemini?.type).toBe('gemini');
+    expect(gemini?.defaultBaseUrl).toBe('https://generativelanguage.googleapis.com/v1beta');
+  });
+
   it('resolves every non-empty preset defaultBaseUrl without double /v1', () => {
     for (const preset of PROVIDER_PRESETS) {
       if (!preset.defaultBaseUrl) continue;
@@ -38,6 +48,7 @@ describe('PROVIDER_PRESETS', () => {
       expect(resolved.chatUrl).not.toContain('/v1/v1');
       expect(resolved.modelsUrl).not.toContain('/v1/v1');
       expect(resolved.modelsUrl).not.toContain('/v4/v1');
+      expect(resolved.modelsUrl).not.toContain('/v1beta/v1beta');
     }
   });
 });

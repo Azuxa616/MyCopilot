@@ -26,6 +26,7 @@ export const VISION_CATALOG_RULES: ReadonlyArray<readonly [RegExp, CapabilitySta
   [/^deepseek-flash/, 'yes'],
   [/^deepseek-v4-pro/, 'no'],
   [/^(llava|qwen[\w.-]*-vl|glm-4v)/, 'yes'],
+  [/^(claude-3|claude-(?:sonnet|opus|haiku)-4|gemini-(?:1\.5|2\.0|2\.5|3))/, 'yes'],
 ];
 
 /** 目录匹配：命中返回能力值，未命中返回 undefined（= unknown，交给上层解析链）。 */

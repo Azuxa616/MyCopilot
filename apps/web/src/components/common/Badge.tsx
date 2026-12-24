@@ -2,6 +2,7 @@
 // Eliminates the repeated inline <span className={...}> badge markup in ProvidersPage and ProviderDetailPage.
 
 import type { ReactNode } from 'react'
+import type { ProviderType } from '@my-copilot/shared'
 
 export interface BadgeProps {
   children: ReactNode
@@ -18,10 +19,17 @@ export function Badge({ children, colorClass }: BadgeProps) {
   )
 }
 
-/** Provider type badge (openai → blue, ollama → emerald). */
-export function ProviderTypeBadge({ type }: { type: 'openai' | 'ollama' }) {
+const PROVIDER_TYPE_BADGE_COLORS: Record<ProviderType, string> = {
+  openai: 'bg-blue-100 text-blue-700',
+  ollama: 'bg-emerald-100 text-emerald-700',
+  anthropic: 'bg-amber-100 text-amber-800',
+  gemini: 'bg-violet-100 text-violet-700',
+}
+
+/** Provider type badge (openai → blue, ollama → emerald, anthropic → amber, gemini → violet). */
+export function ProviderTypeBadge({ type }: { type: ProviderType }) {
   return (
-    <Badge colorClass={type === 'openai' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}>
+    <Badge colorClass={PROVIDER_TYPE_BADGE_COLORS[type]}>
       {type}
     </Badge>
   )
