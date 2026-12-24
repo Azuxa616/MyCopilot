@@ -1,36 +1,105 @@
-import type { ProviderType, ProviderTestResult } from '@my-copilot/shared';
+import {
+  matchVisionCatalog,
+  resolveProviderEndpoints,
+  type ApiPathMode,
+  type FetchedModelItem,
+  type ModelTestChatResult,
+  type Provider,
+  type ProviderTestResult,
+  type ProviderType,
+} from '@my-copilot/shared';
+import { getAdapter, ProviderError } from './index.js';
+import { checkProviderUrlSsrf, safeProviderFetch, SsrfBlockedError } from './ssrf.js';
 
-/** Hostnames explicitly blocked. */
-const BLOCKED_HOSTS = new Set([
-  '127.0.0.1', 'localhost', '0.0.0.0', '[::1]',
-]);
-/** IP prefixes blocked (private + link-local ranges). */
-const BLOCKED_PREFIXES = [
-  '192.168.', '10.', '172.16.', '172.17.', '172.18.', '172.19.',
-  '172.20.', '172.21.', '172.22.', '172.23.', '172.24.', '172.25.',
-  '172.26.', '172.27.', '172.28.', '172.29.', '172.30.', '172.31.',
-  '169.254.', 'fc00:', 'fd00:',
-];
+export interface ProviderRequestOptions {
+  apiPathMode?: ApiPathMode;
+  extraHeaders?: Record<string, string>;
+  allowLocal?: boolean;
+}
 
-function isBlockedUrl(urlStr: string): boolean {
-  try {
-    const url = new URL(urlStr);
-    const host = url.hostname.toLowerCase();
-    if (BLOCKED_HOSTS.has(host)) return true;
-    return BLOCKED_PREFIXES.some((p) => host.startsWith(p));
-  } catch {
-    return true; // unparseable URLs are blocked
+function buildProbeHeaders(
+  type: ProviderType,
+  apiKey?: string,
+  extraHeaders?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    ...(extraHeaders ?? {}),
+    Accept: 'application/json',
+  };
+  const hasCustomAuth = Object.keys(headers).some(
+    (key) => key.toLowerCase() === 'authorization',
+  );
+  if (type === 'openai' && apiKey && !hasCustomAuth) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
   }
+  return headers;
+}
+
+function extractModelIds(type: ProviderType, payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+
+  const ids: string[] = [];
+  if (type === 'ollama') {
+    const models = (payload as { models?: unknown }).models;
+    if (Array.isArray(models)) {
+      for (const entry of models) {
+        if (entry && typeof entry === 'object') {
+          const item = entry as { name?: unknown; model?: unknown };
+          const id = typeof item.name === 'string'
+            ? item.name.trim()
+            : typeof item.model === 'string'
+              ? item.model.trim()
+              : '';
+          if (id) ids.push(id);
+        }
+      }
+    }
+    return ids;
+  }
+
+  // OpenAI-compatible responses: { data: [{ id }] } (or fallback array / { models })
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { data?: unknown }).data)
+      ? ((payload as { data: unknown[] }).data)
+      : Array.isArray((payload as { models?: unknown }).models)
+        ? ((payload as { models: unknown[] }).models)
+        : [];
+
+  for (const entry of list) {
+    if (typeof entry === 'string' && entry.trim()) {
+      ids.push(entry.trim());
+    } else if (entry && typeof entry === 'object') {
+      const item = entry as { id?: unknown; name?: unknown };
+      const id = typeof item.id === 'string'
+        ? item.id.trim()
+        : typeof item.name === 'string'
+          ? item.name.trim()
+          : '';
+      if (id) ids.push(id);
+    }
+  }
+  return ids;
 }
 
 export async function testProvider(
   type: ProviderType,
   baseUrl: string,
   apiKey?: string,
+  options?: ProviderRequestOptions,
 ): Promise<ProviderTestResult> {
-  // Block internal / private network URLs (SSRF prevention)
-  if (isBlockedUrl(baseUrl)) {
-    return { success: false, errorClass: 'network', message: 'Internal URLs not allowed' };
+  const ssrf = checkProviderUrlSsrf(baseUrl, { allowLocal: options?.allowLocal });
+  if (!ssrf.allowed) {
+    return {
+      success: false,
+      errorClass: 'network',
+      message: ssrf.reason ?? 'Internal URLs not allowed',
+    };
+  }
+
+  const { modelsUrl } = resolveProviderEndpoints(type, baseUrl, options?.apiPathMode ?? 'auto');
+  if (!modelsUrl) {
+    return { success: false, errorClass: 'network', message: 'Invalid URL' };
   }
 
   const start = performance.now();
@@ -38,27 +107,33 @@ export async function testProvider(
   const timeoutId = setTimeout(() => controller.abort(), 5000);
 
   try {
-    const endpoint = type === 'openai' ? '/v1/models' : '/api/tags';
-    const url = `${baseUrl.replace(/\/$/, '')}${endpoint}`;
-
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-    };
-    if (type === 'openai' && apiKey) {
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    }
-
-    const res = await fetch(url, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
+    const res = await safeProviderFetch(
+      modelsUrl,
+      {
+        method: 'GET',
+        headers: buildProbeHeaders(type, apiKey, options?.extraHeaders),
+        signal: controller.signal,
+      },
+      { allowLocal: options?.allowLocal },
+    );
 
     clearTimeout(timeoutId);
     const latencyMs = Math.round(performance.now() - start);
 
     if (res.ok) {
-      return { success: true, latencyMs };
+      let modelCount: number | undefined;
+      try {
+        const json = await res.json();
+        const ids = extractModelIds(type, json);
+        if (ids.length > 0) {
+          modelCount = new Set(ids).size;
+        }
+      } catch {
+        // Non-JSON or empty 200 body still counts as reachable
+      }
+      return modelCount !== undefined
+        ? { success: true, latencyMs, modelCount }
+        : { success: true, latencyMs };
     }
 
     if (res.status === 401 || res.status === 403) {
@@ -77,6 +152,10 @@ export async function testProvider(
   } catch (err) {
     clearTimeout(timeoutId);
 
+    if (err instanceof SsrfBlockedError) {
+      return { success: false, errorClass: 'network', message: err.message };
+    }
+
     if (err instanceof Error && err.name === 'AbortError') {
       return { success: false, errorClass: 'network', message: 'Request timed out' };
     }
@@ -87,6 +166,182 @@ export async function testProvider(
 
     return {
       success: false,
+      errorClass: 'unknown',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export class RemoteModelsFetchError extends Error {
+  public readonly statusCode: number;
+
+  constructor(message: string, statusCode = 502) {
+    super(message);
+    this.name = 'RemoteModelsFetchError';
+    this.statusCode = statusCode;
+  }
+}
+
+export async function fetchRemoteModels(
+  type: ProviderType,
+  baseUrl: string,
+  apiKey?: string,
+  options?: ProviderRequestOptions & { existingModelNames?: ReadonlySet<string> },
+): Promise<FetchedModelItem[]> {
+  const ssrf = checkProviderUrlSsrf(baseUrl, { allowLocal: options?.allowLocal });
+  if (!ssrf.allowed) {
+    throw new RemoteModelsFetchError(ssrf.reason ?? 'Internal URLs not allowed', 400);
+  }
+
+  const { modelsUrl } = resolveProviderEndpoints(type, baseUrl, options?.apiPathMode ?? 'auto');
+  if (!modelsUrl) {
+    throw new RemoteModelsFetchError('Invalid baseUrl', 400);
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10_000);
+
+  try {
+    const res = await safeProviderFetch(
+      modelsUrl,
+      {
+        method: 'GET',
+        headers: buildProbeHeaders(type, apiKey, options?.extraHeaders),
+        signal: controller.signal,
+      },
+      { allowLocal: options?.allowLocal },
+    );
+    clearTimeout(timeoutId);
+
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        throw new RemoteModelsFetchError('鉴权失败 (401/403)：API Key 无效或已过期', 502);
+      }
+      if (res.status === 404) {
+        throw new RemoteModelsFetchError('模型列表端点不存在 (404)：请检查 Base URL 或路径模式', 502);
+      }
+      throw new RemoteModelsFetchError(
+        `拉取远端模型失败：HTTP ${res.status} ${res.statusText || ''}`.trim(),
+        502,
+      );
+    }
+
+    const payload: unknown = await res.json();
+    const uniqueIds = Array.from(new Set(extractModelIds(type, payload))).sort((a, b) =>
+      a.localeCompare(b),
+    );
+
+    const existing = options?.existingModelNames;
+    return uniqueIds.map((id): FetchedModelItem => {
+      const suggestedVision = matchVisionCatalog(id);
+      return {
+        id,
+        name: id,
+        ...(suggestedVision ? { suggestedVision } : {}),
+        ...(existing ? { alreadyAdded: existing.has(id) } : {}),
+      };
+    });
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err instanceof RemoteModelsFetchError) throw err;
+    if (err instanceof SsrfBlockedError) {
+      throw new RemoteModelsFetchError(err.message, 400);
+    }
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new RemoteModelsFetchError('拉取远端模型超时（10s）', 504);
+    }
+    throw new RemoteModelsFetchError(
+      `无法连接模型列表接口：${err instanceof Error ? err.message : String(err)}`,
+      502,
+    );
+  }
+}
+
+const TEST_CHAT_TIMEOUT_MS = 15_000;
+const TEST_CHAT_MAX_TOKENS = 16;
+
+export async function testModelChat(
+  provider: Provider,
+  modelName: string,
+  options?: { allowLocal?: boolean },
+): Promise<ModelTestChatResult> {
+  const ssrf = checkProviderUrlSsrf(provider.baseUrl, { allowLocal: options?.allowLocal });
+  if (!ssrf.allowed) {
+    return {
+      success: false,
+      latencyMs: 0,
+      errorClass: 'network',
+      message: ssrf.reason ?? 'Internal URLs not allowed',
+    };
+  }
+
+  const start = performance.now();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TEST_CHAT_TIMEOUT_MS);
+
+  try {
+    const adapter = getAdapter(provider.type);
+    let reply = '';
+    for await (const event of adapter.chatCompletionStream(
+      [{ role: 'user', content: 'Hi, reply with OK.' }],
+      {
+        baseUrl: provider.baseUrl,
+        apiKey: provider.apiKey || undefined,
+        model: modelName,
+        apiPathMode: provider.apiPathMode,
+        extraHeaders: provider.extraHeaders,
+      },
+      { maxTokens: TEST_CHAT_MAX_TOKENS, signal: controller.signal },
+    )) {
+      if (event.type === 'content') {
+        reply += event.text;
+      }
+    }
+    clearTimeout(timeoutId);
+    const latencyMs = Math.round(performance.now() - start);
+    if (controller.signal.aborted) {
+      return {
+        success: false,
+        latencyMs,
+        errorClass: 'network',
+        message: '对话测试超时（15s）',
+      };
+    }
+    const preview = reply.trim().slice(0, 120);
+    return {
+      success: true,
+      latencyMs,
+      replyPreview: preview || '(空回复)',
+    };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    const latencyMs = Math.round(performance.now() - start);
+
+    if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      return {
+        success: false,
+        latencyMs,
+        errorClass: 'network',
+        message: '对话测试超时（15s）',
+      };
+    }
+
+    if (err instanceof ProviderError) {
+      if (err.statusCode === 401 || err.statusCode === 403) {
+        return { success: false, latencyMs, errorClass: 'auth', message: err.message };
+      }
+      if (err.statusCode === 404) {
+        return { success: false, latencyMs, errorClass: 'notfound', message: err.message };
+      }
+      if (err.statusCode === 502) {
+        return { success: false, latencyMs, errorClass: 'network', message: err.message };
+      }
+      return { success: false, latencyMs, errorClass: 'unknown', message: err.message };
+    }
+
+    return {
+      success: false,
+      latencyMs,
       errorClass: 'unknown',
       message: err instanceof Error ? err.message : String(err),
     };

@@ -8,6 +8,7 @@ import { ProviderError } from '../../llm/index.js';
 vi.mock('../../repo/model.js', () => ({
   listModelsByProvider: vi.fn(),
   getModel: vi.fn(),
+  getModelByProviderAndName: vi.fn(),
   createModel: vi.fn(),
   updateModel: vi.fn(),
   deleteModel: vi.fn(),
@@ -62,6 +63,7 @@ function mockProvider(over: Partial<Provider> = {}): Provider {
     baseUrl: 'https://api.example.com/v1',
     apiKey: '',
     enabled: true,
+    apiPathMode: 'auto',
     createdAt: 1,
     updatedAt: 1,
     ...over,

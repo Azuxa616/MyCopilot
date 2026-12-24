@@ -147,7 +147,13 @@ export async function probeVisionByChat(
   let answer = '';
   for await (const event of adapter.chatCompletionStream(
     messages,
-    { baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: modelName },
+    {
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      model: modelName,
+      apiPathMode: provider.apiPathMode,
+      ...(provider.extraHeaders ? { extraHeaders: provider.extraHeaders } : {}),
+    },
     { maxTokens: PROBE_MAX_TOKENS, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) },
   )) {
     if (event.type === 'content') answer += event.text;

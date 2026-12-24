@@ -120,6 +120,7 @@ function makeParams(overrides: Record<string, unknown> = {}) {
       baseUrl: 'https://api.openai.com/v1',
       apiKey: 'sk-test',
       enabled: true,
+      apiPathMode: 'auto' as const,
       createdAt: 1000,
       updatedAt: 1000,
     },

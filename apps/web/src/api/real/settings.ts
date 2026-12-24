@@ -1,5 +1,6 @@
-// 设置域 API：ask_user 等待超时设置
+// 设置域 API：ask_user 等待超时与全局默认模型设置
 
+import type { DefaultModelSetting } from '@my-copilot/shared';
 import { enhancedFetch } from '../request';
 
 /**
@@ -28,6 +29,38 @@ export async function saveAskUserSettings(timeoutMs: number | null): Promise<{ t
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ timeoutMs }),
+            timeout: 30000,
+        }
+    );
+    return response.data;
+}
+
+/**
+ * Fetch global default model id（若未设置或所属模型/服务商已禁用/删除返回 null）。
+ * GET /api/settings/default-model
+ */
+export async function fetchDefaultModel(): Promise<DefaultModelSetting> {
+    const response = await enhancedFetch<{ data: DefaultModelSetting }>(
+        '/api/settings/default-model',
+        {
+            method: 'GET',
+            timeout: 30000,
+        }
+    );
+    return response.data;
+}
+
+/**
+ * Save global default model id（传 null 清除）。
+ * PUT /api/settings/default-model
+ */
+export async function saveDefaultModel(modelId: string | null): Promise<DefaultModelSetting> {
+    const response = await enhancedFetch<{ data: DefaultModelSetting }>(
+        '/api/settings/default-model',
+        {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ modelId }),
             timeout: 30000,
         }
     );

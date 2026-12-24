@@ -70,7 +70,7 @@ describe('messages route', () => {
   it('POST / returns SSE response', async () => {
     const mockSession = { id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 };
     const mockModel = { id: 'm1', providerId: 'p1', name: 'gpt-4', enabled: true, createdAt: 1, updatedAt: 1 };
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
 
     vi.mocked(getSession).mockReturnValue(mockSession);
     vi.mocked(getModel).mockReturnValue(mockModel);
@@ -93,7 +93,7 @@ describe('messages route', () => {
   it('POST / JSON body：assetIds 引用图片资产 → content 投影 + parts + 附件注入', async () => {
     const mockSession = { id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 };
     const mockModel = { id: 'm1', providerId: 'p1', name: 'gpt-4o', enabled: true, createdAt: 1, updatedAt: 1 };
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
     vi.mocked(getSession).mockReturnValue(mockSession);
     vi.mocked(getModel).mockReturnValue(mockModel);
     vi.mocked(getProvider).mockReturnValue(mockProvider);
@@ -159,7 +159,7 @@ describe('messages route', () => {
   it('POST / rejects attachment parse failures before starting the model', async () => {
     const mockSession = { id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 };
     const mockModel = { id: 'm1', providerId: 'p1', name: 'gpt-4', enabled: true, createdAt: 1, updatedAt: 1 };
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
 
     vi.mocked(getSession).mockReturnValue(mockSession);
     vi.mocked(getModel).mockReturnValue(mockModel);
@@ -240,10 +240,27 @@ describe('messages route', () => {
     expect(body.msg).toContain('Provider not found');
   });
 
+  it('POST / returns 400 when model is disabled', async () => {
+    vi.mocked(getSession).mockReturnValue({ id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 });
+    vi.mocked(getModel).mockReturnValue({ id: 'm1', providerId: 'p1', name: 'gpt-4', enabled: false, createdAt: 1, updatedAt: 1 });
+    vi.mocked(getProvider).mockReturnValue({ id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 });
+
+    const app = createTestApp();
+    const form = new FormData();
+    form.append('content', 'hello');
+
+    const res = await app.request('/sessions/s1/messages', { method: 'POST', body: form });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as ApiResponse;
+    expect(body.code).toBe(400);
+    expect(body.msg).toContain('Model is disabled');
+    expect(streamMessageHandler).not.toHaveBeenCalled();
+  });
+
   it('POST / returns 400 when provider is disabled', async () => {
     vi.mocked(getSession).mockReturnValue({ id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 });
     vi.mocked(getModel).mockReturnValue({ id: 'm1', providerId: 'p1', name: 'gpt-4', enabled: true, createdAt: 1, updatedAt: 1 });
-    vi.mocked(getProvider).mockReturnValue({ id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: false, createdAt: 1, updatedAt: 1 });
+    vi.mocked(getProvider).mockReturnValue({ id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: false, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 });
 
     const app = createTestApp();
     const form = new FormData();
@@ -291,7 +308,7 @@ describe('messages route', () => {
   it('POST / 解析 enforcedSkillIds / referencedSessionIds 并透传 lifecycle（plan A JSON 形态）', async () => {
     const mockSession = { id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 };
     const mockModel = { id: 'm1', providerId: 'p1', name: 'gpt-4', enabled: true, createdAt: 1, updatedAt: 1 };
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
 
     vi.mocked(getSession).mockReturnValue(mockSession);
     vi.mocked(getModel).mockReturnValue(mockModel);
@@ -326,7 +343,7 @@ describe('messages route', () => {
   it('POST / 对非法 id 列表字段静默修正（非数组忽略；非字符串/空白元素过滤；超限截断）', async () => {
     const mockSession = { id: 's1', title: 'Test', modelId: 'm1', createdAt: 1, updatedAt: 1 };
     const mockModel = { id: 'm1', providerId: 'p1', name: 'gpt-4', enabled: true, createdAt: 1, updatedAt: 1 };
-    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, createdAt: 1, updatedAt: 1 };
+    const mockProvider = { id: 'p1', name: 'OpenAI', type: 'openai' as const, baseUrl: 'https://api.openai.com', apiKey: 'sk-test', enabled: true, apiPathMode: 'auto' as const, createdAt: 1, updatedAt: 1 };
 
     vi.mocked(getSession).mockReturnValue(mockSession);
     vi.mocked(getModel).mockReturnValue(mockModel);
