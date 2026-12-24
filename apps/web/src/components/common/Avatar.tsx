@@ -1,6 +1,8 @@
 // Avatar - 头像组件
 // 显示用户或AI的头像图片
 
+import type { CSSProperties } from 'react'
+
 interface AvatarProps {
   src: string;
   alt: string;
@@ -16,8 +18,8 @@ export default function Avatar({ src, alt, size = 12, className = '' }: AvatarPr
     <img 
       src={src} 
       alt={alt} 
-      className={`rounded-full ${className}`}
-      style={{ width: `${sizeInRem}rem`, height: `${sizeInRem}rem` }}
+      className={`shrink-0 rounded-full object-cover w-(--avatar-size) h-(--avatar-size) ${className}`}
+      style={{ '--avatar-size': `${sizeInRem}rem` } as CSSProperties}
     />
   )
 }

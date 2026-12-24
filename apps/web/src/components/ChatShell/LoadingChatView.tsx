@@ -6,7 +6,7 @@
  */
 export default function LoadingChatView() {
   return (
-    <div className="flex flex-col h-full justify-center items-center gap-10 w-full max-w-4xl">
+    <div className="flex flex-col h-full w-full justify-center items-center gap-10">
       <span className="text-lg text-text-secondary">加载中...</span>
     </div>
   )

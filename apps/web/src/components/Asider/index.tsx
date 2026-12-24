@@ -18,11 +18,17 @@ import { useConfigStore } from '../../store/configStore'
 export interface AsiderProps {
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
+  /** 任一导航动作（选会话 / 新建会话 / 进入设置）完成后回调，供手机抽屉自动关闭 */
+  onNavigate?: () => void;
+  /** 隐藏桌面折叠按钮（手机抽屉内使用） */
+  hideCollapseToggle?: boolean;
 }
 
 export default function Asider({
   isCollapsed: externalIsCollapsed,
-  onToggleCollapse
+  onToggleCollapse,
+  onNavigate,
+  hideCollapseToggle = false,
 }: AsiderProps) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -46,6 +52,7 @@ export default function Asider({
     if (location.pathname !== '/') {
       navigate('/');
     }
+    onNavigate?.();
   };
 
   // Handle session deletion
@@ -62,6 +69,7 @@ export default function Asider({
     if (location.pathname !== '/') {
       navigate('/');
     }
+    onNavigate?.();
   };
 
   return (
@@ -73,14 +81,16 @@ export default function Asider({
             MyCopilot
           </h2>
         )}
-        {/* Collapse sidebar button */}
-        <button
-          className="bg-bg-primary border border-border-base text-text-primary hover:bg-bg-hover rounded-full p-1.5 transition-colors shrink-0"
-          onClick={handleToggleCollapse}
-          title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {isCollapsed ? <IconCollapsedLeft className="w-5 h-5" /> : <IconCollapsedRight className="w-5 h-5" />}
-        </button>
+        {/* Collapse sidebar button（手机抽屉内隐藏） */}
+        {!hideCollapseToggle && (
+          <button
+            className="bg-bg-primary border border-border-base text-text-primary hover:bg-bg-hover rounded-full p-1.5 transition-colors shrink-0"
+            onClick={handleToggleCollapse}
+            title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {isCollapsed ? <IconCollapsedLeft className="w-5 h-5" /> : <IconCollapsedRight className="w-5 h-5" />}
+          </button>
+        )}
       </header>
 
       {/* main content */}
@@ -128,7 +138,10 @@ export default function Asider({
       <footer className="flex flex-col shrink-0 border-t border-border-base bg-bg-secondary">
         {role !== 'demo' && (
           <button
-            onClick={() => navigate('/settings')}
+            onClick={() => {
+              navigate('/settings');
+              onNavigate?.();
+            }}
             className={`w-full flex items-center ${isCollapsed ? 'justify-center' : 'justify-start gap-2'} ${isCollapsed ? 'px-2' : 'px-4'} py-2.5 text-sm text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors`}
             title={isCollapsed ? '设置' : undefined}
           >
