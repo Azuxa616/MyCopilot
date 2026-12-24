@@ -1,8 +1,8 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-11-01
-**Commit:** a67e33d
-**Branch:** main
+**Generated:** 2026-12-25
+**Commit:** 3b4a5f4
+**Branch:** dev
 
 ## OVERVIEW
 AI chat application (MyCopilot) — pnpm monorepo with React 19 frontend, Hono + SQLite backend, and shared TypeScript types.
@@ -109,4 +109,4 @@ pnpm --filter server dev  # Server dev only
 - Database: SQLite stored in `apps/server/data/` (gitignored)
 - Auth: Simple token-based (`AUTH_TOKEN` env var)
 - LLM: Supports OpenAI-compatible, Ollama, Anthropic native and Gemini native protocols (configurable per provider)
-- No CI/CD pipeline configured
+- CI/CD: GitHub Actions workflows in `.github/workflows/`; see `docs/deploy-cicd.md`
