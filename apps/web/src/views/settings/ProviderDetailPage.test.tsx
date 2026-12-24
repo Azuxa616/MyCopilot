@@ -519,6 +519,15 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
         expect(summary.textContent).toContain('跳过重复服务商：1');
         expect(summary.textContent).toContain('Blocked (baseUrl)：Blocked URL');
       });
+
+      // 4. Oversized (> 1 MiB) file rejected client-side before calling API
+      const hugeFile = new File(['x'.repeat(1024 * 1024 + 10)], 'huge.json', {
+        type: 'application/json',
+      });
+      fireEvent.change(fileInput, { target: { files: [hugeFile] } });
+      expect(await screen.findByTestId('import-parse-error')).toBeTruthy();
+      expect(screen.getByTestId('import-parse-error').textContent).toContain('1 MiB');
+      expect(api.importProviderConfig).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(URL, 'createObjectURL', {
         configurable: true,

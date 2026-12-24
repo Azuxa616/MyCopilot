@@ -178,4 +178,65 @@ describe('migration 0012 provider native protocols (foreign-key-safe rebuild)', 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('does not fail migration 0012 when an unrelated table has a pre-existing orphaned foreign-key row, while still catching providers/models FK corruption', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    db.exec(schemaSql);
+    db.exec(`CREATE TABLE applied_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`);
+
+    // Apply 0001..0011 first
+    const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+    for (const file of files) {
+      if (file.startsWith('0012_')) break;
+      const sql = readFileSync(join(migrationsDir, file), 'utf-8');
+      db.exec('BEGIN TRANSACTION');
+      db.exec(sql);
+      db.prepare('INSERT INTO applied_migrations (name, applied_at) VALUES (?, ?)').run(file, 1);
+      db.exec('COMMIT');
+    }
+
+    // Seed valid provider + model, plus a historical orphaned row in an UNRELATED table (messages -> missing session)
+    db.prepare(
+      `INSERT INTO providers (id, name, type, base_url, api_key, enabled, created_at, updated_at)
+       VALUES ('p1', 'OpenAI', 'openai', 'https://api.openai.com/v1', '', 1, 100, 100)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO models (id, provider_id, name, enabled, created_at, updated_at)
+       VALUES ('m1', 'p1', 'gpt-4o', 1, 101, 101)`,
+    ).run();
+
+    db.pragma('foreign_keys = OFF');
+    db.prepare(
+      `INSERT INTO messages (id, session_id, role, content, status, created_at)
+       VALUES ('orphan-msg', 'nonexistent-session', 'user', 'legacy orphan', 'sent', 102)`,
+    ).run();
+    db.pragma('foreign_keys = ON');
+
+    // Confirm unrelated orphan exists globally before 0012
+    const globalPreViolations = db.pragma('foreign_key_check') as Array<{ table: string }>;
+    expect(globalPreViolations.some((v) => v.table === 'messages')).toBe(true);
+
+    // Migration 0012 MUST succeed without being blocked by unrelated historical orphans
+    runMigrations(db, migrationsDir);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(db.pragma('foreign_key_check("providers")')).toEqual([]);
+    expect(db.pragma('foreign_key_check("models")')).toEqual([]);
+
+    // Now verify that a scoped providers/models migration introducing FK corruption IS still caught
+    const tmpDir = mkdtempSync(join(tmpdir(), 'migration-scoped-fk-fail-'));
+    try {
+      writeFileSync(
+        join(tmpDir, '9999_corrupt_provider.sql'),
+        "-- @pragma: disable_foreign_keys(providers, models)\nDELETE FROM providers WHERE id = 'p1';",
+      );
+      expect(() => runMigrations(db, tmpDir)).toThrow(/foreign_key_check/);
+      expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+      expect(db.prepare('SELECT id FROM providers WHERE id = ?').get('p1')).toEqual({ id: 'p1' });
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    db.close();
+  });
 });

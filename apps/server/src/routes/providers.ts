@@ -1,4 +1,5 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { getDb } from '../db/index.js';
 import {
   listProviders,
   getProvider,
@@ -214,8 +215,10 @@ function resolveDraftCredentials(body: TestDraftProviderParams | FetchModelsDraf
 
 // ─── Config Export / Import helpers ───
 
+export const MAX_IMPORT_BODY_BYTES = 1024 * 1024; // 1 MiB
 const MAX_IMPORT_PROVIDERS = 200;
 const MAX_IMPORT_MODELS_PER_PROVIDER = 500;
+export const MAX_IMPORT_TOTAL_MODELS = 2000;
 const REDACTED_PLACEHOLDER = '****';
 const VALID_CAPABILITY_SOURCES = new Set<CapabilitySource>([
   'manual',
@@ -223,6 +226,97 @@ const VALID_CAPABILITY_SOURCES = new Set<CapabilitySource>([
   'provider',
   'probe',
 ]);
+
+async function readLimitedJsonBody(c: Context, maxBytes: number): Promise<unknown> {
+  const contentLengthHeader = c.req.header('content-length');
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      throw new HttpError(
+        413,
+        `Import payload exceeds maximum size of ${Math.round(maxBytes / (1024 * 1024))} MiB`,
+      );
+    }
+  }
+
+  let bytes: Uint8Array;
+  const stream = c.req.raw.body;
+  if (stream) {
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let streamDone = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          streamDone = true;
+          break;
+        }
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            throw new HttpError(
+              413,
+              `Import payload exceeds maximum size of ${Math.round(maxBytes / (1024 * 1024))} MiB`,
+            );
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      if (!streamDone) {
+        await reader.cancel().catch(() => {});
+      }
+      reader.releaseLock();
+    }
+    bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    const buffer = await c.req.raw.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+      throw new HttpError(
+        413,
+        `Import payload exceeds maximum size of ${Math.round(maxBytes / (1024 * 1024))} MiB`,
+      );
+    }
+    bytes = new Uint8Array(buffer);
+  }
+
+  const text = new TextDecoder().decode(bytes);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'Invalid JSON body');
+  }
+}
+
+interface PlannedModelImport {
+  name: string;
+  displayName?: string;
+  enabled: boolean;
+  sortOrder?: number;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  visionCapability?: { vision: 'yes' | 'no'; source: CapabilitySource };
+}
+
+interface PlannedProviderImport {
+  dedupKey: string;
+  name: string;
+  type: ProviderType;
+  baseUrl: string;
+  apiKey: string;
+  enabled: boolean;
+  presetId?: string;
+  apiPathMode: ApiPathMode;
+  extraHeaders?: Record<string, string>;
+  models: PlannedModelImport[];
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -327,16 +421,13 @@ providersApp.get('/export', (c) => {
     includeSecrets,
     providers: exportedProviders,
   };
+  c.header('Cache-Control', 'no-store');
+  c.header('Pragma', 'no-cache');
   return successResponse(c, payload);
 });
 
 providersApp.post('/import', async (c) => {
-  let rawBody: unknown;
-  try {
-    rawBody = await c.req.json();
-  } catch {
-    throw new HttpError(400, 'Invalid JSON body');
-  }
+  const rawBody = await readLimitedJsonBody(c, MAX_IMPORT_BODY_BYTES);
 
   if (!isPlainObject(rawBody)) {
     throw new HttpError(400, 'Invalid config payload: expected a JSON object');
@@ -357,28 +448,22 @@ providersApp.post('/import', async (c) => {
     );
   }
 
-  const existingByKey = new Map<string, Provider>();
-  const existingModelsCache = new Map<string, Set<string>>();
-  for (const existing of listProviders()) {
-    existingByKey.set(
-      normalizeProviderDedupKey(existing.type, existing.baseUrl, existing.name),
-      existing,
-    );
+  // 单次导入总模型数前置上限检查（防事件循环阻塞）
+  let declaredTotalModels = 0;
+  for (const item of rawBody.providers) {
+    if (isPlainObject(item) && Array.isArray(item.models)) {
+      declaredTotalModels += item.models.length;
+      if (declaredTotalModels > MAX_IMPORT_TOTAL_MODELS) {
+        throw new HttpError(
+          400,
+          `Import payload exceeds maximum of ${MAX_IMPORT_TOTAL_MODELS} total models`,
+        );
+      }
+    }
   }
 
-  const getExistingModelNames = (providerId: string): Set<string> => {
-    let set = existingModelsCache.get(providerId);
-    if (!set) {
-      set = new Set(listModelsByProvider(providerId).map((m) => m.name));
-      existingModelsCache.set(providerId, set);
-    }
-    return set;
-  };
-
-  let importedProviders = 0;
-  let skippedProviders = 0;
-  let importedModels = 0;
-  let skippedModels = 0;
+  // Phase 1: 事务外完成全部结构校验、SSRF 检查、脱敏清理与写库计划构造
+  const plannedProviders: PlannedProviderImport[] = [];
   const errors: ImportProviderConfigError[] = [];
 
   for (let i = 0; i < rawBody.providers.length; i++) {
@@ -520,27 +605,7 @@ providersApp.post('/import', async (c) => {
       continue;
     }
 
-    const dedupKey = normalizeProviderDedupKey(type, baseUrl, name);
-    let targetProvider = existingByKey.get(dedupKey);
-    if (targetProvider) {
-      skippedProviders++;
-    } else {
-      targetProvider = createProvider({
-        name,
-        type,
-        baseUrl,
-        apiKey: sanitizedApiKey,
-        enabled,
-        ...(presetId ? { presetId } : {}),
-        apiPathMode,
-        ...(sanitizedHeaders ? { extraHeaders: sanitizedHeaders } : {}),
-      });
-      existingByKey.set(dedupKey, targetProvider);
-      existingModelsCache.set(targetProvider.id, new Set());
-      importedProviders++;
-    }
-
-    const existingModelNames = getExistingModelNames(targetProvider.id);
+    const plannedModels: PlannedModelImport[] = [];
     for (let mIdx = 0; mIdx < modelsInput.length; mIdx++) {
       const mItem = modelsInput[mIdx];
       if (!isPlainObject(mItem)) {
@@ -561,11 +626,6 @@ providersApp.post('/import', async (c) => {
           field: `models[${mIdx}].name`,
           message: 'Model name must be a non-empty string (<= 100 characters)',
         });
-        continue;
-      }
-
-      if (existingModelNames.has(modelName)) {
-        skippedModels++;
         continue;
       }
 
@@ -591,41 +651,136 @@ providersApp.post('/import', async (c) => {
           ? mItem.maxOutputTokens
           : undefined;
 
-      try {
-        const createdModel = createModel(targetProvider.id, {
-          name: modelName,
-          ...(displayName ? { displayName } : {}),
-          enabled: modelEnabled,
-          ...(sortOrder !== undefined ? { sortOrder } : {}),
-          ...(contextWindow !== undefined ? { contextWindow } : {}),
-          ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
-        });
-        existingModelNames.add(modelName);
-        importedModels++;
+      const caps = isPlainObject(mItem.capabilities) ? mItem.capabilities : undefined;
+      const capVision = caps?.vision;
+      const capSources = isPlainObject(caps?.sources) ? caps.sources : undefined;
+      const capSource =
+        typeof capSources?.vision === 'string' &&
+        VALID_CAPABILITY_SOURCES.has(capSources.vision as CapabilitySource)
+          ? (capSources.vision as CapabilitySource)
+          : undefined;
+      const visionCapability: PlannedModelImport['visionCapability'] =
+        (capVision === 'yes' || capVision === 'no') && capSource
+          ? { vision: capVision, source: capSource }
+          : undefined;
 
-        // 恢复合法视觉能力或按内置目录初始化
-        const caps = isPlainObject(mItem.capabilities) ? mItem.capabilities : undefined;
-        const capVision = caps?.vision;
-        const capSources = isPlainObject(caps?.sources) ? caps.sources : undefined;
-        const capSource =
-          typeof capSources?.vision === 'string' &&
-          VALID_CAPABILITY_SOURCES.has(capSources.vision as CapabilitySource)
-            ? (capSources.vision as CapabilitySource)
-            : undefined;
-        if ((capVision === 'yes' || capVision === 'no') && capSource) {
-          setModelVisionCapability(createdModel.id, capVision, capSource);
-        } else if (matchVisionCatalog(createdModel.name) === 'yes') {
-          setModelVisionCapability(createdModel.id, 'yes', 'catalog');
-        }
-      } catch (err) {
-        if (isUniqueConstraintError(err)) {
-          existingModelNames.add(modelName);
-          skippedModels++;
-          continue;
-        }
-        throw err;
-      }
+      plannedModels.push({
+        name: modelName,
+        ...(displayName ? { displayName } : {}),
+        enabled: modelEnabled,
+        ...(sortOrder !== undefined ? { sortOrder } : {}),
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+        ...(visionCapability ? { visionCapability } : {}),
+      });
     }
+
+    plannedProviders.push({
+      dedupKey: normalizeProviderDedupKey(type, baseUrl, name),
+      name,
+      type,
+      baseUrl,
+      apiKey: sanitizedApiKey,
+      enabled,
+      ...(presetId ? { presetId } : {}),
+      apiPathMode,
+      ...(sanitizedHeaders ? { extraHeaders: sanitizedHeaders } : {}),
+      models: plannedModels,
+    });
+  }
+
+  // Phase 2: 原子事务写库（任一非唯一约束异常触发整体回滚，不留半写入脏数据）
+  let importedProviders = 0;
+  let skippedProviders = 0;
+  let importedModels = 0;
+  let skippedModels = 0;
+
+  if (plannedProviders.length > 0) {
+    const db = getDb();
+    const applyImportTx = db.transaction(() => {
+      const existingByKey = new Map<string, Provider>();
+      const existingModelsCache = new Map<string, Set<string>>();
+      for (const existing of listProviders()) {
+        existingByKey.set(
+          normalizeProviderDedupKey(existing.type, existing.baseUrl, existing.name),
+          existing,
+        );
+      }
+
+      const getExistingModelNames = (providerId: string): Set<string> => {
+        let set = existingModelsCache.get(providerId);
+        if (!set) {
+          set = new Set(listModelsByProvider(providerId).map((m) => m.name));
+          existingModelsCache.set(providerId, set);
+        }
+        return set;
+      };
+
+      for (const planned of plannedProviders) {
+        let targetProvider = existingByKey.get(planned.dedupKey);
+        if (targetProvider) {
+          skippedProviders++;
+        } else {
+          targetProvider = createProvider({
+            name: planned.name,
+            type: planned.type,
+            baseUrl: planned.baseUrl,
+            apiKey: planned.apiKey,
+            enabled: planned.enabled,
+            ...(planned.presetId ? { presetId: planned.presetId } : {}),
+            apiPathMode: planned.apiPathMode,
+            ...(planned.extraHeaders ? { extraHeaders: planned.extraHeaders } : {}),
+          });
+          existingByKey.set(planned.dedupKey, targetProvider);
+          existingModelsCache.set(targetProvider.id, new Set());
+          importedProviders++;
+        }
+
+        const existingModelNames = getExistingModelNames(targetProvider.id);
+        for (const plannedModel of planned.models) {
+          if (existingModelNames.has(plannedModel.name)) {
+            skippedModels++;
+            continue;
+          }
+
+          try {
+            const createdModel = createModel(targetProvider.id, {
+              name: plannedModel.name,
+              ...(plannedModel.displayName ? { displayName: plannedModel.displayName } : {}),
+              enabled: plannedModel.enabled,
+              ...(plannedModel.sortOrder !== undefined ? { sortOrder: plannedModel.sortOrder } : {}),
+              ...(plannedModel.contextWindow !== undefined
+                ? { contextWindow: plannedModel.contextWindow }
+                : {}),
+              ...(plannedModel.maxOutputTokens !== undefined
+                ? { maxOutputTokens: plannedModel.maxOutputTokens }
+                : {}),
+            });
+            existingModelNames.add(plannedModel.name);
+            importedModels++;
+
+            if (plannedModel.visionCapability) {
+              setModelVisionCapability(
+                createdModel.id,
+                plannedModel.visionCapability.vision,
+                plannedModel.visionCapability.source,
+              );
+            } else if (matchVisionCatalog(createdModel.name) === 'yes') {
+              setModelVisionCapability(createdModel.id, 'yes', 'catalog');
+            }
+          } catch (err) {
+            if (isUniqueConstraintError(err)) {
+              existingModelNames.add(plannedModel.name);
+              skippedModels++;
+              continue;
+            }
+            throw err;
+          }
+        }
+      }
+    });
+
+    applyImportTx();
   }
 
   const result: ImportProviderConfigResult = {

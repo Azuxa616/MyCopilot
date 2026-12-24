@@ -1081,4 +1081,35 @@ describe('runAgentLoop', () => {
       expect.objectContaining({ referencedSessions: expect.any(String) }),
     );
   });
+
+  // --- 21. 退化空响应持久化防护（Wave 2 回归） -----------------------------
+  it('无 toolCalls 且内容为空或纯空白时，不持久化为可回放的 status="sent"', async () => {
+    // Case A: 显式 finish('stop') 但文本为纯空白
+    const whitespaceAdapter = makeAdapter([
+      generatorFrom([events.content('   \n\t '), events.finish('stop')]),
+    ]);
+    await runAgentLoop(makeParams({ adapter: whitespaceAdapter }));
+    expect(mockUpdateMessage).toHaveBeenLastCalledWith(
+      'assistant-msg-1',
+      expect.objectContaining({ content: '', status: 'failed' }),
+    );
+    expect(mockUpdateMessage).not.toHaveBeenCalledWith(
+      'assistant-msg-1',
+      expect.objectContaining({ status: 'sent' }),
+    );
+
+    mockUpdateMessage.mockClear();
+
+    // Case B: 无 finish 且无内容（完全空流）
+    const emptyAdapter = makeAdapter([generatorFrom([])]);
+    await runAgentLoop(makeParams({ adapter: emptyAdapter }));
+    expect(mockUpdateMessage).toHaveBeenLastCalledWith(
+      'assistant-msg-1',
+      expect.objectContaining({ content: '', status: 'failed' }),
+    );
+    expect(mockUpdateMessage).not.toHaveBeenCalledWith(
+      'assistant-msg-1',
+      expect.objectContaining({ status: 'sent' }),
+    );
+  });
 });

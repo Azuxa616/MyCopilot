@@ -413,4 +413,90 @@ describe('AnthropicAdapter', () => {
       collectEvents(adapter.chatCompletionStream([{ role: 'user', content: 'hi' }], createConfig())),
     ).rejects.toMatchObject({ name: 'ProviderError', statusCode: 502 });
   });
+
+  it('skips empty/whitespace user & assistant messages without emitting empty content strings and merges remaining adjacent turns', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      createChunkedSSEResponse(['data: {"type":"message_stop"}\n']),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const adapter = new AnthropicAdapter();
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'First question' },
+      { role: 'assistant', content: '' },
+      { role: 'assistant', content: '   ' },
+      { role: 'user', content: '' },
+      { role: 'user', content: 'Follow-up question' },
+      {
+        role: 'assistant',
+        content: '   ',
+        toolCalls: [{ id: 'toolu_1', name: 'echo', arguments: '{"msg":"hi"}' }],
+      },
+      { role: 'tool', toolCallId: 'toolu_1', content: 'ok' },
+    ];
+
+    await collectEvents(adapter.chatCompletionStream(history, createConfig()));
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(body.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'First question' },
+          { type: 'text', text: 'Follow-up question' },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_1', name: 'echo', input: { msg: 'hi' } }],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }],
+      },
+    ]);
+  });
+
+  it('cancels stream reader when consumer stops early', async () => {
+    const cancelSpy = vi.fn();
+    let reads = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        reads++;
+        const enc = new TextEncoder();
+        if (reads === 1) {
+          controller.enqueue(
+            enc.encode(
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"part1"}}\n',
+            ),
+          );
+        } else {
+          controller.enqueue(
+            enc.encode(
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"part2"}}\n',
+            ),
+          );
+        }
+      },
+      cancel() {
+        cancelSpy();
+      },
+    });
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    ) as unknown as typeof fetch;
+
+    const adapter = new AnthropicAdapter();
+    for await (const event of adapter.chatCompletionStream(
+      [{ role: 'user', content: 'hi' }],
+      createConfig(),
+    )) {
+      if (event.type === 'content') break;
+    }
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
 });

@@ -9,7 +9,11 @@ import type {
 } from '@my-copilot/shared';
 import { initDatabase, getDb } from '../../db/index.js';
 import { errorMiddleware } from '../../middleware/error.js';
-import { providersApp } from '../providers.js';
+import {
+  MAX_IMPORT_BODY_BYTES,
+  MAX_IMPORT_TOTAL_MODELS,
+  providersApp,
+} from '../providers.js';
 import { modelsApp } from '../models.js';
 import { getProvider, listProviders } from '../../repo/provider.js';
 import { listModelsByProvider } from '../../repo/model.js';
@@ -85,9 +89,11 @@ describe('Provider config export / import routes & native protocol CRUD', () => 
     });
     expect(gemRes.status).toBe(201);
 
-    // 1. Default export: MUST be redacted (zero plaintext secrets)
+    // 1. Default export: MUST be redacted (zero plaintext secrets) & disable caching
     const defaultExportRes = await app.request('/api/providers/export');
     expect(defaultExportRes.status).toBe(200);
+    expect(defaultExportRes.headers.get('cache-control')).toBe('no-store');
+    expect(defaultExportRes.headers.get('pragma')).toBe('no-cache');
     const { data: redactedPayload } = (await defaultExportRes.json()) as {
       data: ProviderConfigExportPayload;
     };
@@ -106,9 +112,11 @@ describe('Provider config export / import routes & native protocol CRUD', () => 
     expect(exportedAnt.models[0]?.name).toBe('claude-sonnet-4-20250514');
     expect(exportedAnt.models[0]?.contextWindow).toBe(200000);
 
-    // 2. Explicit includeSecrets=true: contains plaintext secrets
+    // 2. Explicit includeSecrets=true: contains plaintext secrets & sets no-store/no-cache
     const secretExportRes = await app.request('/api/providers/export?includeSecrets=true');
     expect(secretExportRes.status).toBe(200);
+    expect(secretExportRes.headers.get('cache-control')).toBe('no-store');
+    expect(secretExportRes.headers.get('pragma')).toBe('no-cache');
     const { data: secretPayload } = (await secretExportRes.json()) as {
       data: ProviderConfigExportPayload;
     };
@@ -241,5 +249,108 @@ describe('Provider config export / import routes & native protocol CRUD', () => 
       body: JSON.stringify({ version: 1, providers: 'not-an-array' }),
     });
     expect(badShape.status).toBe(400);
+  });
+
+  it('rejects oversized import payloads with 413 (both via Content-Length and streamed body)', async () => {
+    const app = createApp();
+    const oversizedText = JSON.stringify({
+      version: 1,
+      providers: [],
+      padding: 'x'.repeat(MAX_IMPORT_BODY_BYTES + 1024),
+    });
+
+    // 1. Explicit oversized Content-Length header → 413
+    const resWithHeader = await app.request('/api/providers/import', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': String(Buffer.byteLength(oversizedText)),
+      },
+      body: oversizedText,
+    });
+    expect(resWithHeader.status).toBe(413);
+
+    // 2. No Content-Length header (streamed body) → 413
+    const resWithoutHeader = await app.request('/api/providers/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedText,
+    });
+    expect(resWithoutHeader.status).toBe(413);
+  });
+
+  it('rejects payloads exceeding MAX_IMPORT_TOTAL_MODELS with 400 before writing', async () => {
+    const app = createApp();
+    // 5 providers × 401 models = 2005 > 2000 (each <= 500 per-provider limit)
+    const providers = Array.from({ length: 5 }, (_, pIdx) => ({
+      name: `Provider ${pIdx}`,
+      type: 'openai' as const,
+      baseUrl: `https://api${pIdx}.example.com/v1`,
+      enabled: true,
+      apiPathMode: 'auto' as const,
+      models: Array.from({ length: Math.ceil((MAX_IMPORT_TOTAL_MODELS + 5) / 5) }, (_, mIdx) => ({
+        name: `m-${mIdx}`,
+        enabled: true,
+      })),
+    }));
+
+    const res = await app.request('/api/providers/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: 1, exportedAt: Date.now(), includeSecrets: false, providers }),
+    });
+    expect(res.status).toBe(400);
+    expect(listProviders()).toHaveLength(0);
+  });
+
+  it('rolls back entire import transaction atomically when an unexpected write error occurs mid-batch', async () => {
+    const app = createApp();
+    // Install a SQLite trigger to simulate an unexpected DB write failure on the second provider's model
+    getDb().exec(`
+      CREATE TRIGGER fail_second_model_insert
+      BEFORE INSERT ON models
+      WHEN NEW.name = 'trigger-boom'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated disk/write failure');
+      END;
+    `);
+
+    const payload: ProviderConfigExportPayload = {
+      version: 1,
+      exportedAt: Date.now(),
+      includeSecrets: false,
+      providers: [
+        {
+          name: 'First Provider',
+          type: 'anthropic',
+          baseUrl: 'https://api.anthropic.com',
+          enabled: true,
+          apiPathMode: 'auto',
+          models: [{ name: 'claude-sonnet-4-20250514', enabled: true }],
+        },
+        {
+          name: 'Second Provider',
+          type: 'gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          enabled: true,
+          apiPathMode: 'auto',
+          models: [{ name: 'trigger-boom', enabled: true }],
+        },
+      ],
+    };
+
+    const res = await app.request('/api/providers/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    expect(res.status).toBe(500);
+
+    // Transaction rollback MUST leave zero partially written providers or models
+    expect(listProviders()).toHaveLength(0);
+    const modelCount = getDb().prepare('SELECT COUNT(*) as count FROM models').get() as {
+      count: number;
+    };
+    expect(modelCount.count).toBe(0);
   });
 });

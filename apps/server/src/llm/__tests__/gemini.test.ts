@@ -362,4 +362,37 @@ describe('GeminiAdapter', () => {
       collectEvents(adapter.chatCompletionStream([{ role: 'user', content: 'hi' }], createConfig())),
     ).rejects.toMatchObject({ name: 'ProviderError', statusCode: 502 });
   });
+
+  it('cancels stream reader when consumer stops early', async () => {
+    const cancelSpy = vi.fn();
+    let reads = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        reads++;
+        const enc = new TextEncoder();
+        controller.enqueue(
+          enc.encode(
+            `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"chunk-${reads}"}]}}]}\n`,
+          ),
+        );
+      },
+      cancel() {
+        cancelSpy();
+      },
+    });
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    ) as unknown as typeof fetch;
+
+    const adapter = new GeminiAdapter();
+    for await (const event of adapter.chatCompletionStream(
+      [{ role: 'user', content: 'hi' }],
+      createConfig(),
+    )) {
+      if (event.type === 'content') break;
+    }
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
 });

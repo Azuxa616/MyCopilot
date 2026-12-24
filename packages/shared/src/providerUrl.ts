@@ -283,6 +283,17 @@ export function resolveProviderEndpoints(
   };
 }
 
+function ensureSseAltQuery(url: string): string {
+  const hashIdx = url.indexOf('#');
+  const baseAndQuery = hashIdx === -1 ? url : url.slice(0, hashIdx);
+  const hash = hashIdx === -1 ? '' : url.slice(hashIdx);
+  if (/[?&]alt=sse(?:&|$)/i.test(baseAndQuery)) {
+    return url;
+  }
+  const separator = baseAndQuery.includes('?') ? '&' : '?';
+  return `${baseAndQuery}${separator}alt=sse${hash}`;
+}
+
 /**
  * 解析 Google Gemini 原生模型调用 URL（支持 generateContent 非流式与 streamGenerateContent?alt=sse 流式）。
  * 自动剥离模型名可能携带的 `models/` 前缀，避免出现 `/models/models/...`。
@@ -301,9 +312,15 @@ export function resolveGeminiModelUrl(
   const encodedModel = encodeURIComponent(cleanModel);
 
   if (apiPathMode === 'exact') {
-    const resolved = normalized.replace(/\{model\}/g, encodedModel);
-    if (stream && /:streamGenerateContent(?:$|\?)/i.test(resolved) && !/[?&]alt=sse(?:&|$)/i.test(resolved)) {
-      return resolved.includes('?') ? `${resolved}&alt=sse` : `${resolved}?alt=sse`;
+    let resolved = normalized.replace(/\{model\}/g, encodedModel);
+    if (stream) {
+      if (/:generateContent(?=$|\?|#)/i.test(resolved)) {
+        resolved = resolved.replace(/:generateContent(?=$|\?|#)/i, ':streamGenerateContent');
+        return ensureSseAltQuery(resolved);
+      }
+      if (/:streamGenerateContent(?=$|\?|#)/i.test(resolved)) {
+        return ensureSseAltQuery(resolved);
+      }
     }
     return resolved;
   }

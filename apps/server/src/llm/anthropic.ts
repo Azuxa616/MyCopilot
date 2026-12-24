@@ -127,8 +127,10 @@ function parseToolArgumentsObject(raw: string): Record<string, unknown> {
 }
 
 function toContentBlocks(content: string | AnthropicContentBlock[]): AnthropicContentBlock[] {
-  if (Array.isArray(content)) return [...content];
-  return content ? [{ type: 'text', text: content }] : [];
+  if (Array.isArray(content)) {
+    return content.filter((block) => !(block.type === 'text' && block.text.trim().length === 0));
+  }
+  return content.trim().length > 0 ? [{ type: 'text', text: content }] : [];
 }
 
 function appendOrMergeMessage(
@@ -136,10 +138,20 @@ function appendOrMergeMessage(
   role: 'user' | 'assistant',
   content: string | AnthropicContentBlock[],
 ): void {
+  if (typeof content === 'string') {
+    if (content.trim().length === 0) return;
+  } else {
+    const nonEmptyBlocks = toContentBlocks(content);
+    if (nonEmptyBlocks.length === 0) return;
+    content = nonEmptyBlocks;
+  }
+
   const prev = target[target.length - 1];
   if (prev && prev.role === role) {
     const merged = [...toContentBlocks(prev.content), ...toContentBlocks(content)];
-    prev.content = merged.length > 0 ? merged : '';
+    if (merged.length > 0) {
+      prev.content = merged;
+    }
     return;
   }
   target.push({ role, content });
@@ -163,15 +175,15 @@ function serializeMessages(messages: ChatMessage[]): {
     if (msg.role === 'user') {
       if (msg.images && msg.images.length > 0) {
         const blocks: AnthropicContentBlock[] = [];
-        if (typeof msg.content === 'string' && msg.content.length > 0) {
+        if (typeof msg.content === 'string' && msg.content.trim().length > 0) {
           blocks.push({ type: 'text', text: msg.content });
         }
         for (const img of msg.images) {
           blocks.push(serializeImageBlock(img));
         }
         appendOrMergeMessage(converted, 'user', blocks);
-      } else {
-        appendOrMergeMessage(converted, 'user', msg.content ?? '');
+      } else if (typeof msg.content === 'string' && msg.content.trim().length > 0) {
+        appendOrMergeMessage(converted, 'user', msg.content);
       }
       continue;
     }
@@ -179,7 +191,7 @@ function serializeMessages(messages: ChatMessage[]): {
     if (msg.role === 'assistant') {
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         const blocks: AnthropicContentBlock[] = [];
-        if (typeof msg.content === 'string' && msg.content.length > 0) {
+        if (typeof msg.content === 'string' && msg.content.trim().length > 0) {
           blocks.push({ type: 'text', text: msg.content });
         }
         for (const tc of msg.toolCalls) {
@@ -191,8 +203,8 @@ function serializeMessages(messages: ChatMessage[]): {
           });
         }
         appendOrMergeMessage(converted, 'assistant', blocks);
-      } else {
-        appendOrMergeMessage(converted, 'assistant', msg.content ?? '');
+      } else if (typeof msg.content === 'string' && msg.content.trim().length > 0) {
+        appendOrMergeMessage(converted, 'assistant', msg.content);
       }
       continue;
     }
@@ -620,10 +632,14 @@ export class AnthropicAdapter implements ProviderAdapter {
       return false;
     };
 
+    let streamDone = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          streamDone = true;
+          break;
+        }
 
         if (value) {
           buffer += decoder.decode(value, { stream: true });
@@ -678,6 +694,9 @@ export class AnthropicAdapter implements ProviderAdapter {
       }
       throw err;
     } finally {
+      if (!streamDone) {
+        await reader.cancel().catch(() => {});
+      }
       reader.releaseLock();
     }
   }

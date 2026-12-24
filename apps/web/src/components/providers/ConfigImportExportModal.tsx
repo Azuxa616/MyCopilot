@@ -43,6 +43,9 @@ function isExportPayloadShape(value: unknown): value is ProviderConfigExportPayl
   return obj.version === PROVIDER_CONFIG_EXPORT_VERSION && Array.isArray(obj.providers)
 }
 
+const MAX_IMPORT_FILE_BYTES = 1024 * 1024 // 1 MiB（与后端 MAX_IMPORT_BODY_BYTES 对齐）
+const OBJECT_URL_REVOKE_DELAY_MS = 1000
+
 function triggerJsonDownload(payload: ProviderConfigExportPayload, includeSecrets: boolean): void {
   const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
   const suffix = includeSecrets ? 'with-secrets' : 'redacted'
@@ -55,7 +58,9 @@ function triggerJsonDownload(payload: ProviderConfigExportPayload, includeSecret
   document.body.appendChild(anchor)
   anchor.click()
   document.body.removeChild(anchor)
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url)
+  }, OBJECT_URL_REVOKE_DELAY_MS)
 }
 
 export default function ConfigImportExportModal(props: ConfigImportExportModalProps) {
@@ -107,13 +112,18 @@ function ConfigImportExportModalBody({
   }
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
+    const input = event.target
+    const file = input.files?.[0]
     setImportResult(null)
     setParseError(null)
     setPreview(null)
     if (!file) return
 
     try {
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        setParseError('配置文件大小超过 1 MiB 上限，请精简后重试。')
+        return
+      }
       const rawText = await readFileAsText(file)
       const parsed: unknown = JSON.parse(rawText)
       if (!isExportPayloadShape(parsed)) {
@@ -134,6 +144,9 @@ function ConfigImportExportModalBody({
       })
     } catch {
       setParseError('无法解析所选 JSON 文件，请确认文件内容为合法 JSON。')
+    } finally {
+      // 重置 input.value，确保用户可重新选择同名文件
+      input.value = ''
     }
   }
 

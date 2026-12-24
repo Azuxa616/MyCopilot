@@ -1,4 +1,4 @@
--- @pragma: disable_foreign_keys
+-- @pragma: disable_foreign_keys(providers, models)
 -- 0012: Safe foreign-key-preserving rebuild of providers table to support
 -- native 'anthropic' and 'gemini' protocol adapters (Wave 2, Issue #23).
 -- Executed by runner.ts with PRAGMA foreign_keys = OFF outside the transaction,

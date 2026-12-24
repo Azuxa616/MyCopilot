@@ -551,10 +551,14 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     };
 
+    let streamDone = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          streamDone = true;
+          break;
+        }
 
         if (value) {
           buffer += decoder.decode(value, { stream: true });
@@ -589,6 +593,9 @@ export class GeminiAdapter implements ProviderAdapter {
       }
       throw err;
     } finally {
+      if (!streamDone) {
+        await reader.cancel().catch(() => {});
+      }
       reader.releaseLock();
     }
   }

@@ -155,5 +155,34 @@ describe('resolveProviderEndpoints', () => {
         { stream: true, apiPathMode: 'exact' },
       ),
     ).toBe('https://proxy.example.com/custom/gemini-2.5-flash:streamGenerateContent?alt=sse');
+
+    // Exact mode with :generateContent + stream=true normalizes to :streamGenerateContent and preserves query params
+    expect(
+      resolveGeminiModelUrl(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        'gemini-2.5-flash',
+        { stream: true, apiPathMode: 'exact' },
+      ),
+    ).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    );
+    expect(
+      resolveGeminiModelUrl(
+        'https://proxy.example.com/v1beta/models/{model}:generateContent?region=us',
+        'gemini-2.5-pro',
+        { stream: true, apiPathMode: 'exact' },
+      ),
+    ).toBe(
+      'https://proxy.example.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?region=us&alt=sse',
+    );
+    expect(
+      resolveGeminiModelUrl(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        'gemini-2.5-flash',
+        { stream: false, apiPathMode: 'exact' },
+      ),
+    ).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    );
   });
 });
