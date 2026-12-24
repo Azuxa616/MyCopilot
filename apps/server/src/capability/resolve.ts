@@ -5,9 +5,10 @@ import type {
   ModelCapabilities,
   Provider,
 } from '@my-copilot/shared';
-import { matchVisionCatalog } from '@my-copilot/shared';
+import { matchVisionCatalog, resolveProviderEndpoints } from '@my-copilot/shared';
 import { setModelVisionCapability } from '../repo/model.js';
 import { ProviderError } from '../llm/index.js';
+import { safeProviderFetch, SsrfBlockedError } from '../llm/ssrf.js';
 
 /** 解析结果：vision = unknown 时无来源标注。 */
 export interface VisionResolution {
@@ -87,15 +88,25 @@ export async function fetchOllamaShowCapabilities(
     return cached.capabilities;
   }
 
-  const normalized = provider.baseUrl.endsWith('/')
-    ? provider.baseUrl.slice(0, -1)
-    : provider.baseUrl;
-  const response = await fetch(`${normalized}/api/show`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: modelName }),
-    signal: AbortSignal.timeout(SHOW_TIMEOUT_MS),
-  });
+  const { showUrl } = resolveProviderEndpoints('ollama', provider.baseUrl, provider.apiPathMode);
+  const headers: Record<string, string> = {
+    ...(provider.extraHeaders ?? {}),
+    'Content-Type': 'application/json',
+  };
+  let response: Response;
+  try {
+    response = await safeProviderFetch(showUrl!, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: modelName }),
+      signal: AbortSignal.timeout(SHOW_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err instanceof SsrfBlockedError) {
+      throw new ProviderError(err.message, 502);
+    }
+    throw err;
+  }
   if (!response.ok) {
     throw new ProviderError(`Ollama /api/show failed: HTTP ${response.status}`, 502);
   }

@@ -332,22 +332,17 @@ export default function MessageCard({
 
   const timeLabel = getRelativeTime(message.createdAt)
 
-  const hasVisualCards = useMemo(() => {
-    if (!isAssistant || isFailed) return false
-    if (extractVisualAnchorIds(message.content).length > 0) return true
-    return extractMessageVisualMetas(message).length > 0
-  }, [isAssistant, isFailed, message])
-
   // 气泡样式
-  let bubbleClass = 'max-w-[80%] rounded-2xl  text-sm shadow-sm border border-border-light overflow-hidden'
+  // 助手气泡占满可用宽度（长回复可读性优先）；用户气泡限宽靠右
+  let bubbleClass = 'min-w-0 rounded-2xl text-sm shadow-sm border border-border-light overflow-hidden '
 
   if (isUser) {
-    bubbleClass += 'min-w-16  py-2 px-4 bg-primary-500 text-text-inverse rounded-tr-sm '
+    bubbleClass += 'max-w-[85%] min-w-16 py-2 px-4 bg-primary-500 text-text-inverse rounded-tr-sm'
   } else if (isAssistant) {
-    bubbleClass += `${hasVisualCards ? ' w-full' : ''} bg-bg-elevated text-text-primary rounded-tl-sm border-l-5 border-b-5 border-border-base`
+    bubbleClass += ' w-full bg-bg-elevated text-text-primary rounded-tl-sm border-l-5 border-b-5 border-border-base'
   } else if (isSystem) {
     bubbleClass =
-      'max-w-[70%] text-xs px-3 py-1 rounded-full bg-bg-tertiary text-text-tertiary border border-border-base'
+      'max-w-[85%] text-xs px-3 py-1 rounded-full bg-bg-tertiary text-text-tertiary border border-border-base'
   }
 
   if (isFailed) {
@@ -428,15 +423,16 @@ export default function MessageCard({
       aria-label={`${isUser ? '用户' : isAssistant ? '助手' : '系统'}消息，时间：${timeLabel}`}
     >
       {isAssistant && (
-        <div className="mr-2 shrink-0">
+        <div className="mr-2 shrink-0 self-start">
           <Avatar
             src={effectiveAssistantAvatar}
             alt="MyCopilot 头像"
-            size={12}
+            size={10}
+            className="max-md:w-8 max-md:h-8"
           />
         </div>
       )}
-      <div className={`flex flex-col items-${isUser ? 'end' : 'start'} gap-1 w-[calc(100%-100px)] `}>
+      <div className={`flex min-w-0 flex-1 flex-col gap-1 ${isUser ? 'items-end' : 'items-start'}`}>
         <RenderMeta
           isSystem={isSystem}
           isUser={isUser}
@@ -485,11 +481,12 @@ export default function MessageCard({
         />
       </div>
       {!isAssistant && (
-        <div className="ml-2 shrink-0">
+        <div className="ml-2 shrink-0 self-start">
           <Avatar
             src={effectiveUserAvatar}
             alt="用户头像"
-            size={12}
+            size={10}
+            className="max-md:w-8 max-md:h-8"
           />
         </div>
       )}

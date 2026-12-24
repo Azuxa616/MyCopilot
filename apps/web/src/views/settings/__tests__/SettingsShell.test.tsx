@@ -68,6 +68,58 @@ describe('SettingsShell', () => {
 
     // 子路由内容已渲染
     expect(container.querySelector('[data-testid="page"]')?.textContent).toBe('mcps')
+
+    // 手机分类下拉：选项与侧栏导航一致，当前值随路由同步
+    const mobileSelect = container.querySelector(
+      'select[aria-label="设置分类"]',
+    ) as HTMLSelectElement | null
+    expect(mobileSelect).not.toBeNull()
+    expect(
+      Array.from(mobileSelect?.options ?? []).map((o) => o.textContent),
+    ).toEqual(['通用', '模型服务', '工具', '技能', 'MCP', '插件'])
+    expect(mobileSelect?.value).toBe('mcps')
+    expect(container.querySelector('[data-testid="settings-main-standard"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="settings-main-workbench"]')).toBeNull()
+    unmount()
+  })
+
+  it('/settings/providers 与 /settings/providers/:id 放宽为宽幅主从双栏容器，其余分类保持 max-w-4xl', async () => {
+    for (const entry of ['/settings/providers', '/settings/providers/p1']) {
+      const { container, unmount } = await renderAsync(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/settings" element={<SettingsShell />}>
+              <Route path="providers" element={<div data-testid="page">providers</div>} />
+              <Route path="providers/:id" element={<div data-testid="page">provider-detail</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+      expect(container.querySelector('[data-testid="settings-main-workbench"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="settings-main-standard"]')).toBeNull()
+      const rootShell = container.firstElementChild
+      expect(rootShell?.className).toContain('flex-col')
+      expect(rootShell?.className).toContain('md:flex-row')
+      const aside = container.querySelector('aside')
+      expect(aside?.className).toContain('md:w-16')
+      expect(aside?.className).toContain('lg:w-64')
+      const active = container.querySelector('nav button[aria-current="page"] span')
+      expect(active?.textContent).toBe('模型服务')
+      unmount()
+    }
+
+    const { container, unmount } = await renderAsync(
+      <MemoryRouter initialEntries={['/settings/general']}>
+        <Routes>
+          <Route path="/settings" element={<SettingsShell />}>
+            <Route path="general" element={<div data-testid="page">general</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    const standardMain = container.querySelector('[data-testid="settings-main-standard"]')
+    expect(standardMain).not.toBeNull()
+    expect(standardMain?.querySelector('.max-w-4xl')).not.toBeNull()
     unmount()
   })
 
@@ -89,6 +141,26 @@ describe('SettingsShell', () => {
       </MemoryRouter>,
     )
     expect(container.querySelector('[data-testid="probe"]')?.textContent).toBe('/')
+    unmount()
+  })
+
+  it('外层容器纵向堆叠，≥768px 才横向排列（header 在 main 之上）', async () => {
+    const { container, unmount } = await renderAsync(shellRoutes())
+
+    const shell = container.querySelector('.app-shell') as HTMLElement
+    expect(shell).not.toBeNull()
+    expect(shell.classList.contains('flex-col')).toBe(true)
+    expect(shell.classList.contains('md:flex-row')).toBe(true)
+
+    // 手机（<768px）是纵向堆叠：顶部 header 垫在 main 之前
+    const header = shell.querySelector('header')
+    const main = shell.querySelector('main')
+    expect(header).not.toBeNull()
+    expect(main).not.toBeNull()
+    expect(
+      header!.compareDocumentPosition(main!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
     unmount()
   })
 })

@@ -224,7 +224,7 @@ export default function Sender() {
 
     return (
         <div
-            className="flex flex-col w-full min-w-sm border border-border-base rounded-2xl bg-bg-elevated shadow-sm"
+            className="flex flex-col w-full min-w-0 border border-border-base rounded-2xl bg-bg-elevated shadow-sm"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
                 e.preventDefault();

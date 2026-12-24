@@ -6,7 +6,7 @@
  * to normalize differences in API endpoints, request/response formats,
  * and error handling.
  */
-import type { StreamEvent, ToolCall, WireImagePart } from '@my-copilot/shared';
+import type { ApiPathMode, StreamEvent, ToolCall, WireImagePart } from '@my-copilot/shared';
 
 /** OpenAI-compatible chat message format (internal to server, not exported to shared) */
 export interface ChatMessage {
@@ -34,6 +34,10 @@ export interface AdapterConfig {
   apiKey?: string;
   /** Model name */
   model: string;
+  /** URL path resolution mode ('auto' | 'exact') */
+  apiPathMode?: ApiPathMode;
+  /** Custom HTTP headers forwarded on upstream requests */
+  extraHeaders?: Record<string, string>;
 }
 
 /** OpenAI-compatible tool definition for function calling. */

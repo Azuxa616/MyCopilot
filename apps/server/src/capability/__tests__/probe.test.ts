@@ -23,6 +23,7 @@ function createProvider(over: Partial<Provider> = {}): Provider {
     baseUrl: 'https://api.example.com/v1',
     apiKey: 'sk-test',
     enabled: true,
+    apiPathMode: 'auto',
     createdAt: 1,
     updatedAt: 1,
     ...over,

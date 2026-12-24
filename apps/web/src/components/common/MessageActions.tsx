@@ -43,7 +43,7 @@ export default function MessageActions({
   extraActions,
 }: MessageActionsProps) {
   return (
-    <div className={`mt-1 flex items-center justify-${sender === 'user' ? 'end' : 'start'} gap-1 text-[11px] px-2 mt-1`}>
+    <div className={`mt-1 flex items-center gap-1 text-[11px] px-2 mt-1 ${sender === 'user' ? 'justify-end' : 'justify-start'}`}>
       {onCopy && (
         <button
           type="button"

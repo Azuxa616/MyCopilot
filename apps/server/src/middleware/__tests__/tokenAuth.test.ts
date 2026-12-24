@@ -111,6 +111,8 @@ describe('tokenAuthMiddleware demo token', () => {
     app.get('/api/jobs/abc', (c) => c.json({ data: {} }));
     app.post('/api/jobs/abc/cancel', (c) => c.json({ data: {} }));
     app.get('/api/auth/me', (c) => c.json({ data: { role: 'demo' } }));
+    app.get('/api/settings/default-model', (c) => c.json({ data: { modelId: null } }));
+    app.put('/api/settings/default-model', (c) => c.json({ data: { modelId: 'm1' } }));
     return app;
   }
 
@@ -188,6 +190,7 @@ describe('tokenAuthMiddleware demo token', () => {
     ['GET', '/api/jobs'],
     ['GET', '/api/jobs/stream'],
     ['GET', '/api/auth/me'],
+    ['GET', '/api/settings/default-model'],
   ])('demo token can %s %s (whitelist regression)', async (method, path) => {
     const res = await demoApp.request(path, {
       method,
@@ -206,5 +209,10 @@ describe('tokenAuthMiddleware demo token', () => {
       headers: { Authorization: 'Bearer demo-token-456' },
     });
     expect(res2.status).toBe(403);
+    const res3 = await demoApp.request('/api/settings/default-model', {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer demo-token-456' },
+    });
+    expect(res3.status).toBe(403);
   });
 });

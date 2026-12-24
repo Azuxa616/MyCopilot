@@ -68,10 +68,41 @@
 /* 全局样式 */
 body {
   margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
+  min-width: 0;
+  min-height: 100dvh;
   background-color: #FAF9F6;
   color: #2C3E50;
+}
+
+/* 应用外壳：以动态视口高度铺满屏幕，替代 h-screen（手机浏览器地址栏收起/展开时 100vh 不准） */
+.app-shell {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* 聊天内容统一限宽容器：消息列表与输入框共用，保证二者左右边缘严格对齐 */
+.chat-surface {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 48rem;
+  padding-inline: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .chat-surface {
+    padding-inline: 1rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .chat-surface {
+    padding-inline: 1.5rem;
+  }
+}
+
+/* 刘海屏安全区：固定在底部的元素需要避开 home indicator */
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 a {
