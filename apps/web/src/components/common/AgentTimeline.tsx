@@ -15,6 +15,11 @@ import IconChevronRight from '../../assets/icon/chevron-right.svg?react'
 import { showMessageAlert } from './Alert/alertUtils'
 import PluginCardHost from '../PluginCardHost'
 import { extractCardPayload } from '../PluginCardHost/parse'
+import {
+  parseReadVisualResult,
+  parseRenderVisualResult,
+  parseVisualToolArgs,
+} from '../WidgetSandboxHost/bridge'
 
 /** 折叠指示箭头（与 ToolCallsBlock 的 chevron 同款，旋转过渡）。 */
 function Chevron({ expanded }: { expanded: boolean }) {
@@ -168,6 +173,126 @@ function AskUserEntry({ entry, live }: { entry: Extract<TimelineEntry, { kind: '
   )
 }
 
+/** 字节数紧凑格式化（用于可视化工具摘要行）。 */
+function formatByteSize(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
+}
+
+/**
+ * render_visual / read_visual_asset 专用简洁时间线条目：
+ * 展示状态、标题与元数据摘要，绝不将数 KB HTML 源码直接倾倒进时间线展开区。
+ */
+function VisualToolEntry({
+  entry,
+  live,
+}: {
+  entry: Extract<TimelineEntry, { kind: 'tool' }>
+  live: boolean
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const isRunning = entry.status === 'running'
+  const isRender = entry.name === 'render_visual'
+  const argsSummary = parseVisualToolArgs(entry.args)
+  const renderResult =
+    isRender && !entry.isError ? parseRenderVisualResult(entry.result) : null
+  const readResult =
+    !isRender && !entry.isError ? parseReadVisualResult(entry.result) : null
+
+  const title =
+    renderResult?.title ??
+    readResult?.title ??
+    argsSummary?.title ??
+    argsSummary?.assetId ??
+    ''
+  const summary = renderResult?.summary ?? readResult?.summary ?? argsSummary?.summary
+  const assetId = renderResult?.assetId ?? readResult?.assetId ?? argsSummary?.assetId
+  const htmlBytes = readResult?.htmlBytes ?? argsSummary?.htmlBytes
+  const initHeight = renderResult?.initHeight ?? argsSummary?.initHeight
+  const hasDetail = Boolean(
+    title || summary || assetId || htmlBytes !== undefined || entry.isError,
+  )
+
+  const duration =
+    entry.endedAt !== undefined ? formatDuration(entry.startedAt, entry.endedAt) : null
+
+  return (
+    <div
+      className="rounded-md border border-border-light bg-bg-secondary/60 overflow-hidden"
+      data-testid="visual-timeline-entry"
+      {...(live && isRunning ? { role: 'status' as const } : {})}
+    >
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        disabled={!hasDetail}
+        className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] text-text-secondary hover:bg-bg-hover/50 disabled:cursor-default disabled:hover:bg-transparent"
+        aria-expanded={expanded}
+        aria-label={
+          hasDetail ? `展开工具 ${entry.name} 的摘要信息` : `工具 ${entry.name}（无详情）`
+        }
+      >
+        <span className="shrink-0" aria-hidden>
+          {isRender ? '🎨' : '🔎'}
+        </span>
+        <span className="font-mono shrink-0">{entry.name}</span>
+        {title && (
+          <span className="truncate text-[11px] text-text-tertiary">· {title}</span>
+        )}
+        {isRunning ? (
+          <RunningSpinner />
+        ) : entry.status === 'error' ? (
+          <span
+            className="shrink-0 text-error-600 text-[11px] leading-none font-bold"
+            aria-hidden
+          >
+            ✗
+          </span>
+        ) : (
+          <span
+            className="shrink-0 text-success-dark text-[11px] leading-none font-bold"
+            aria-hidden
+          >
+            ✓
+          </span>
+        )}
+        {duration && (
+          <span className="shrink-0 text-[10px] text-text-tertiary font-mono">
+            {duration}
+          </span>
+        )}
+        {hasDetail && <Chevron expanded={expanded} />}
+      </button>
+      {expanded && hasDetail && (
+        <div className="px-2.5 pb-2 pt-1.5 bg-bg-tertiary/40 border-t border-border-light flex flex-col gap-1 text-[11px] text-text-secondary">
+          {title && (
+            <div>
+              <span className="text-text-tertiary">标题：</span>
+              <span>{title}</span>
+            </div>
+          )}
+          {summary && (
+            <div>
+              <span className="text-text-tertiary">摘要：</span>
+              <span>{summary}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-text-tertiary font-mono">
+            {assetId && <span>assetId: {assetId}</span>}
+            {renderResult?.anchor && <span>anchor: {renderResult.anchor}</span>}
+            {initHeight !== undefined && <span>initHeight: {initHeight}px</span>}
+            {htmlBytes !== undefined && <span>源码: {formatByteSize(htmlBytes)}</span>}
+          </div>
+          {entry.isError && entry.result && (
+            <div className="mt-1 rounded border border-error-200 bg-error-50 p-1.5 text-error-700 font-mono whitespace-pre-wrap">
+              {truncateResult(entry.result)}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** tool 条目：可折叠。折叠摘要 = 🔧 + 工具名 + 状态图标 + 耗时；展开 = 参数 + 结果。 */
 function ToolEntry({ entry, live }: { entry: Extract<TimelineEntry, { kind: 'tool' }>; live: boolean }) {
   const isRunning = entry.status === 'running'
@@ -267,9 +392,13 @@ export default function AgentTimeline({ entries, live = false }: AgentTimelinePr
           case 'lead':
             return <LeadEntry key={entry.id} entry={entry} />
           case 'tool':
-            return entry.name === 'ask_user'
-              ? <AskUserEntry key={entry.id} entry={entry} live={live} />
-              : <ToolEntry key={entry.id} entry={entry} live={live} />
+            if (entry.name === 'ask_user') {
+              return <AskUserEntry key={entry.id} entry={entry} live={live} />
+            }
+            if (entry.name === 'render_visual' || entry.name === 'read_visual_asset') {
+              return <VisualToolEntry key={entry.id} entry={entry} live={live} />
+            }
+            return <ToolEntry key={entry.id} entry={entry} live={live} />
         }
       })}
     </div>

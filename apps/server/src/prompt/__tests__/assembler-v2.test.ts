@@ -753,4 +753,70 @@ describe('assembleMessagesV2 附件前缀、history 状态过滤与 tool 链契�
       toolCalls: [{ id: 'call_new', name: 'search', arguments: '{"q":"new"}' }],
     });
   });
+
+  it('历史 render_visual toolCalls 的超长 html 在组装时脱敏压缩且不修改原 DB 消息', async () => {
+    const hugeHtml = `<!doctype html><html><body><svg>${'<circle/>'.repeat(1500)}</svg></body></html>`;
+    const originalArgs = JSON.stringify({
+      title: '红黑树旋转',
+      summary: '左旋过程演示',
+      initHeight: 400,
+      parentAssetId: 'vis-prev',
+      html: hugeHtml,
+    });
+    const history: Message[] = [
+      createMessage({ id: 'u1', role: 'user', content: '讲一下红黑树左旋' }),
+      createMessage({
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          { id: 'tc-vis', name: 'render_visual', arguments: originalArgs },
+          { id: 'tc-calc', name: 'calculator', arguments: '{"expression":"1+1"}' },
+        ],
+      }),
+      createMessage({
+        id: 't1',
+        role: 'tool',
+        toolCallId: 'tc-vis',
+        content: JSON.stringify([{ type: 'text', text: '{"kind":"visual","assetId":"v1"}' }]),
+      }),
+      createMessage({
+        id: 't2',
+        role: 'tool',
+        toolCallId: 'tc-calc',
+        content: '2',
+      }),
+    ];
+
+    const ctx = await assembleMessagesV2({
+      history,
+      userContent: '把节点颜色改深一点',
+      totalContextTokens: 16_000,
+    });
+
+    const assistantMsg = ctx.messages.find((m) => m.role === 'assistant');
+    expect(assistantMsg?.toolCalls).toHaveLength(2);
+    const visCall = assistantMsg!.toolCalls![0]!;
+    const compactedArgs = JSON.parse(visCall.arguments) as Record<string, unknown>;
+    expect(compactedArgs.title).toBe('红黑树旋转');
+    expect(compactedArgs.summary).toBe('左旋过程演示');
+    expect(compactedArgs.initHeight).toBe(400);
+    expect(compactedArgs.parentAssetId).toBe('vis-prev');
+    expect(String(compactedArgs.html)).toContain('omitted');
+    expect(String(compactedArgs.html)).toContain('read_visual_asset');
+    expect(visCall.arguments.length).toBeLessThan(400);
+
+    // 其他工具调用保持原样
+    expect(assistantMsg!.toolCalls![1]!.arguments).toBe('{"expression":"1+1"}');
+
+    // 原始 DB 消息对象未被篡改
+    expect(history[1]!.toolCalls![0]!.arguments).toBe(originalArgs);
+  });
+
+  it('DEFAULT_SYSTEM_PROMPT 包含可视化图解与短动画指引', () => {
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('render_visual');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('::visual[');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('read_visual_asset');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('parentAssetId');
+  });
 });

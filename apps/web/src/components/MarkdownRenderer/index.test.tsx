@@ -7,12 +7,16 @@ import { createRoot } from 'react-dom/client'
 import type { ReactElement } from 'react'
 import MarkdownRenderer from './index'
 
-const { fetchPluginFrontendMock } = vi.hoisted(() => ({
+const { fetchPluginFrontendMock, fetchVisualAssetMock } = vi.hoisted(() => ({
   fetchPluginFrontendMock: vi.fn(),
+  fetchVisualAssetMock: vi.fn(),
 }))
 
 vi.mock('../../api', () => ({
-  api: { fetchPluginFrontend: fetchPluginFrontendMock },
+  api: {
+    fetchPluginFrontend: fetchPluginFrontendMock,
+    fetchVisualAsset: fetchVisualAssetMock,
+  },
 }))
 
 // svgr 的 ?react 资产在 jsdom 下无法解析，mock 为空组件（旧语言回退代码框时用到复制按钮图标）。
@@ -99,6 +103,112 @@ describe('MarkdownRenderer 插件卡片围栏块（<pluginId>:card）', () => {
       <MarkdownRenderer content={'```ghost-plugin:card\n{}\n```'} />,
     )
     expect(container.querySelector('[data-testid="plugin-card-fallback"]')).not.toBeNull()
+    unmount()
+  })
+})
+
+describe('MarkdownRenderer XSS 安全清洗与合法语法保留', () => {
+  it('彻底剥离 script/iframe/object/embed/svg/事件属性与 javascript 协议', async () => {
+    const xssPayload = [
+      '安全文本',
+      '<script>window.__pwned = 1</script>',
+      '<iframe src="https://evil.example"></iframe>',
+      '<object data="https://evil.example/a.swf"></object>',
+      '<embed src="https://evil.example/b.swf" />',
+      '<svg onload="alert(1)"><circle cx="10" cy="10" r="5" /></svg>',
+      '<img src="https://example.com/pic.png" alt="ok" onerror="alert(1)" />',
+      '<a href="javascript:alert(1)">恶意链接</a>',
+    ].join('\n\n')
+
+    const { container, unmount } = await renderAsync(<MarkdownRenderer content={xssPayload} />)
+
+    expect(container.textContent).toContain('安全文本')
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('object')).toBeNull()
+    expect(container.querySelector('embed')).toBeNull()
+    expect(container.querySelector('svg')).toBeNull()
+
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img?.getAttribute('onerror')).toBeNull()
+
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href') ?? '').not.toContain('javascript:')
+    unmount()
+  })
+
+  it('保留 GFM 表格/列表、代码高亮与 details/summary/kbd/sub/sup', async () => {
+    const richMd = [
+      '| 列A | 列B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '',
+      '- 项目一',
+      '- 项目二',
+      '',
+      '```ts',
+      'const x: number = 42',
+      '```',
+      '',
+      '<details open><summary>展开说明</summary>内部细节</details>',
+      '',
+      '快捷键 <kbd>Ctrl</kbd> 与化学式 H<sub>2</sub>O、公式 x<sup>2</sup>。',
+    ].join('\n')
+
+    const { container, unmount } = await renderAsync(<MarkdownRenderer content={richMd} />)
+
+    expect(container.querySelector('table')).not.toBeNull()
+    expect(container.querySelectorAll('li')).toHaveLength(2)
+    expect(container.querySelector('[data-language="typescript"]')).not.toBeNull()
+    const details = container.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details?.hasAttribute('open')).toBe(true)
+    expect(container.querySelector('summary')?.textContent).toBe('展开说明')
+    expect(container.querySelector('kbd')?.textContent).toBe('Ctrl')
+    expect(container.querySelector('sub')?.textContent).toBe('2')
+    expect(container.querySelector('sup')?.textContent).toBe('2')
+    unmount()
+  })
+})
+
+describe('MarkdownRenderer ::visual[assetId] 内联混排', () => {
+  beforeEach(() => {
+    fetchVisualAssetMock.mockReset()
+    fetchVisualAssetMock.mockResolvedValue({
+      assetId: 'vis-md-1',
+      title: '波动演示',
+      summary: '正弦波传播',
+      initHeight: 360,
+      mimeType: 'text/html',
+      html: '<!doctype html><html><body><svg/></body></html>',
+      createdAt: 1,
+    })
+  })
+
+  it('独立行 ::visual[id] 内联挂载 VisualCard，代码块与行内代码内严格忽略，重复锚点去重', async () => {
+    const md = [
+      '前导文字，行内代码 `::visual[vis-inline-ignored]` 不应渲染。',
+      '',
+      '```markdown',
+      '::visual[vis-fence-ignored]',
+      '```',
+      '',
+      '::visual[vis-md-1]',
+      '',
+      '::visual[vis-md-1]',
+      '',
+      '后续总结段落。',
+    ].join('\n')
+
+    const { container, unmount } = await renderAsync(<MarkdownRenderer content={md} />)
+
+    const cards = container.querySelectorAll('[data-testid="visual-card"]')
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.getAttribute('data-asset-id')).toBe('vis-md-1')
+    expect(container.textContent).toContain('::visual[vis-inline-ignored]')
+    expect(container.textContent).toContain('::visual[vis-fence-ignored]')
+    expect(container.textContent).toContain('后续总结段落。')
     unmount()
   })
 })

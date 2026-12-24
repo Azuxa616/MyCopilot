@@ -164,6 +164,87 @@ describe('PluginCardHost', () => {
     vi.unstubAllGlobals()
     unmount()
   })
+
+  it('Issue #16 回归：ready 到达前 payload 更新后，握手发送最新 payload 且不重置超时计时器', async () => {
+    fetchPluginFrontendMock.mockResolvedValue(RENDERER_HTML)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+
+    await act(async () => {
+      root.render(<PluginCardHost pluginId="demo-plugin" payload='{"cards":[{"bvid":"OLD"}]}' />)
+    })
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement
+    const postMessageSpy = vi.fn()
+    Object.defineProperty(iframe, 'contentWindow', {
+      value: { postMessage: postMessageSpy },
+      configurable: true,
+    })
+
+    // 推进 6s 后更新 payload（不应重置 10s 超时，也不应在 ready 前通过 ref 回调乱发 render）
+    await act(async () => {
+      vi.advanceTimersByTime(6_000)
+      root.render(<PluginCardHost pluginId="demo-plugin" payload='{"cards":[{"bvid":"NEW"}]}' />)
+    })
+    expect(postMessageSpy).not.toHaveBeenCalled()
+
+    // ready 到达时应读取 payloadRef.current 发送最新 NEW 载荷
+    const requestId = container
+      .querySelector('[data-testid="plugin-card-host"]')
+      ?.getAttribute('data-request-id')
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: iframe.contentWindow,
+          data: { type: 'ready' },
+        }),
+      )
+    })
+
+    expect(postMessageSpy).toHaveBeenCalledTimes(1)
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      { type: 'render', requestId, payload: '{"cards":[{"bvid":"NEW"}]}' },
+      '*',
+    )
+
+    // 再推进 4.5s（累计 10.5s > 10s）未收到 rendered → 仍按原计时器超时，证明未反复重置
+    await act(async () => {
+      vi.advanceTimersByTime(4_500)
+    })
+    expect(container.querySelector('[data-testid="plugin-card-fallback"]')).not.toBeNull()
+
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  it('Issue #16 回归：流式半截 JSON 报错后，完整载荷到达自动恢复渲染而不死锁', async () => {
+    fetchPluginFrontendMock.mockResolvedValue(RENDERER_HTML)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+
+    // 流式第 1 块：半截 JSON
+    await act(async () => {
+      root.render(<PluginCardHost pluginId="demo-plugin" payload='{"cards":[' />)
+    })
+    // 假设渲染器因半截 JSON 返回 error 进入兜底
+    dispatchFromIframe(container, { type: 'error', message: '载荷 JSON 解析失败' })
+    expect(container.querySelector('[data-testid="plugin-card-fallback"]')).not.toBeNull()
+
+    // 流式第 2 块：完整合法 JSON 到达 → 自动退出兜底并重新挂载 iframe
+    await act(async () => {
+      root.render(<PluginCardHost pluginId="demo-plugin" payload='{"cards":[{"bvid":"BV1"}]}' />)
+    })
+    expect(container.querySelector('[data-testid="plugin-card-fallback"]')).toBeNull()
+    expect(container.querySelector('iframe')).not.toBeNull()
+
+    dispatchFromIframe(container, { type: 'rendered', height: 280 })
+    expect((container.querySelector('iframe') as HTMLIFrameElement).style.height).toBe('280px')
+
+    act(() => root.unmount())
+    container.remove()
+  })
 })
 
 // request id 旁路说明：currentRequestId 保留为协议占位（无断言使用）。
