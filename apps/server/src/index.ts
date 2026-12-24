@@ -1,6 +1,5 @@
 import { resolve } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import type { Server } from 'node:http';
@@ -31,6 +30,7 @@ import { syncDirectorySkills } from './skills/index.js';
 import { disconnectAll, synchronizeAllEnabledMcps } from './mcp/index.js';
 import { start as startJobWorker, stop as stopJobWorker, registerAgentLoopHandler } from './jobs/worker.js';
 import { seedDemoData } from './demo/seed.js';
+import { createStaticHandler } from './static.js';
 
 // Resolve dataDir first (needed for db init before full config load)
 const dataDir = resolve(process.env.DATA_DIR || './data');
@@ -145,18 +145,7 @@ void startJobWorker();
 
 // Static file serving — single-container mode
 if (config.serverPublicDir && existsSync(config.serverPublicDir)) {
-  app.get('*', async (c) => {
-    const path = c.req.path;
-    const filePath = `${config.serverPublicDir}${path === '/' ? '/index.html' : path}`;
-    try {
-      const file = await readFile(filePath);
-      return c.body(file);
-    } catch {
-      return c.html(
-        (await readFile(`${config.serverPublicDir}/index.html`)).toString('utf-8'),
-      );
-    }
-  });
+  app.get('*', createStaticHandler(config.serverPublicDir));
 }
 
 const server = serve(
