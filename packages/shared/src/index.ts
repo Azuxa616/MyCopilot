@@ -2,6 +2,8 @@ export * from './api.js';
 export * from './session.js';
 export * from './attachment.js';
 export * from './provider.js';
+export * from './providerPresets.js';
+export * from './providerUrl.js';
 export * from './capability.js';
 export * from './agent.js';
 export * from './skill.js';

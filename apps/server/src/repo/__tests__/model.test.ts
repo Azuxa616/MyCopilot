@@ -88,20 +88,29 @@ describe('ModelRepo', () => {
     expect(list.map((m) => m.id)).toContain(m2.id);
   });
 
-  it('listAllEnabledModels returns only enabled models', () => {
-    const provider = createProvider({
-      name: 'Test',
+  it('listAllEnabledModels returns only enabled models under enabled providers ordered by sort_order', () => {
+    const enabledProvider = createProvider({
+      name: 'Enabled',
       type: 'openai',
       baseUrl: 'https://api.openai.com',
       apiKey: '',
+      enabled: true,
+    });
+    const disabledProvider = createProvider({
+      name: 'Disabled',
+      type: 'openai',
+      baseUrl: 'https://api.disabled.com',
+      apiKey: '',
+      enabled: false,
     });
 
-    const enabled = createModel(provider.id, { name: 'gpt-4', enabled: true });
-    createModel(provider.id, { name: 'gpt-3.5', enabled: false });
+    const mSecond = createModel(enabledProvider.id, { name: 'gpt-4-second', enabled: true, sortOrder: 2 });
+    const mFirst = createModel(enabledProvider.id, { name: 'gpt-4-first', enabled: true, sortOrder: 1 });
+    createModel(enabledProvider.id, { name: 'gpt-3.5', enabled: false });
+    createModel(disabledProvider.id, { name: 'hidden-model', enabled: true });
 
     const list = listAllEnabledModels();
-    expect(list).toHaveLength(1);
-    expect(list[0].id).toBe(enabled.id);
+    expect(list.map((m) => m.id)).toEqual([mFirst.id, mSecond.id]);
   });
 
   it('updateModel updates only provided fields', () => {

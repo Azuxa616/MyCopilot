@@ -5,10 +5,9 @@ import type {
   AdapterStreamOptions,
 } from './base.js';
 import { ProviderError } from './base.js';
+import { safeProviderFetch, SsrfBlockedError } from './ssrf.js';
 import { CAPABILITY_VISION_UNSUPPORTED, isVisionCapabilityError } from '../capability/classify.js';
-import type { StreamEvent } from '@my-copilot/shared';
-
-const CHAT_COMPLETIONS_PATH = '/v1/chat/completions';
+import { resolveProviderEndpoints, type StreamEvent } from '@my-copilot/shared';
 
 interface OpenAIToolCallDelta {
   index: number;
@@ -43,7 +42,11 @@ export class OpenAIAdapter implements ProviderAdapter {
     config: AdapterConfig,
     options?: AdapterStreamOptions,
   ): AsyncGenerator<StreamEvent, void, unknown> {
-    const url = buildUrl(config.baseUrl);
+    const { chatUrl: url } = resolveProviderEndpoints(
+      'openai',
+      config.baseUrl,
+      config.apiPathMode ?? 'auto',
+    );
 
     const serializedMessages = messages.map(serializeMessage);
 
@@ -63,15 +66,19 @@ export class OpenAIAdapter implements ProviderAdapter {
     }
 
     const headers: Record<string, string> = {
+      ...(config.extraHeaders ?? {}),
       'Content-Type': 'application/json',
     };
-    if (config.apiKey) {
+    const hasCustomAuth = Object.keys(headers).some(
+      (key) => key.toLowerCase() === 'authorization',
+    );
+    if (config.apiKey && !hasCustomAuth) {
       headers['Authorization'] = `Bearer ${config.apiKey}`;
     }
 
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await safeProviderFetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -81,6 +88,9 @@ export class OpenAIAdapter implements ProviderAdapter {
       if (err instanceof DOMException && err.name === 'AbortError') {
         // Stream was aborted — silently exit
         return;
+      }
+      if (err instanceof SsrfBlockedError) {
+        throw new ProviderError(err.message, 502);
       }
       throw new ProviderError(
         `Failed to connect to OpenAI API: ${err instanceof Error ? err.message : String(err)}`,
@@ -253,16 +263,6 @@ function serializeMessage(msg: ChatMessage): Record<string, unknown> {
   if (msg.toolCallId) base.tool_call_id = msg.toolCallId;
   if (msg.name) base.name = msg.name;
   return base;
-}
-
-function buildUrl(baseUrl: string): string {
-  // Normalize: strip trailing slash, ensure /v1 path is not duplicated
-  const normalized = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  // Check if baseUrl already includes /v1 to avoid double-prefixing
-  if (normalized.endsWith('/v1')) {
-    return `${normalized}/chat/completions`;
-  }
-  return `${normalized}${CHAT_COMPLETIONS_PATH}`;
 }
 
 async function handleErrorResponse(response: Response): Promise<never> {

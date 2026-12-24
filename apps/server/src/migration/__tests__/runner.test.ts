@@ -50,11 +50,11 @@ describe('runMigrations', () => {
     // Asset layer (0008)
     expect(tableNames).toContain('assets');
 
-    // applied_migrations has exactly 10 rows (0001..0010)
+    // applied_migrations has exactly 11 rows (0001..0011)
     const row = db
       .prepare('SELECT COUNT(*) as count FROM applied_migrations')
       .get() as { count: number };
-    expect(row.count).toBe(10);
+    expect(row.count).toBe(11);
 
     db.close();
   });
@@ -113,7 +113,7 @@ describe('runMigrations', () => {
     const row = db
       .prepare('SELECT COUNT(*) as count FROM applied_migrations')
       .get() as { count: number };
-    expect(row.count).toBe(10);
+    expect(row.count).toBe(11);
 
     db.close();
   });

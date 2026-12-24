@@ -76,6 +76,8 @@ export function streamMessageHandler(c: Context, params: StreamMessageParams): R
     baseUrl: provider.baseUrl,
     apiKey: provider.apiKey,
     model: model.name,
+    apiPathMode: provider.apiPathMode,
+    ...(provider.extraHeaders ? { extraHeaders: provider.extraHeaders } : {}),
   };
 
   // Advertise enabled tools to the LLM (empty list in Phase 1).

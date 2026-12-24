@@ -1,10 +1,10 @@
 // SettingsShell - 设置中心壳：左侧设置导航（返回应用 + 分类）+ 右侧内容区。
 //
-// 替代旧 SettingsLayout（顶部「← 返回」+ max-w-4xl 容器形态）：/settings 是
-// 顶级路由，进入后左侧栏不再显示会话列表而是设置分类导航。demo 角色直访
-// /settings 时整体重定向回应用（demo token 无权访问设置页接口，避免一屏 403）。
-//
-// 内容区沿用旧壳的 max-w-4xl mx-auto p-6 容器，五个现有分类页面零改动。
+// 路由级容器分流 + 多端响应式断点（对齐 docs/DESIGN-provider-workbench.md §2.1 & §2.3）：
+// - Desktop (>= 1024px / lg): 完整侧栏 w-64 + 内容区；
+// - Compact / Tablet (768px ~ 1023px / md): 侧栏收窄为 64px 图标态 (md:w-16)，释放宽度给双栏工作台；
+// - Mobile (< 768px): 转为顶部紧凑横排导航条 (flex-col md:flex-row)，释放全宽给工作台单栏钻取；
+// - /settings/providers* 放宽为宽幅主从双栏容器，其余 5 个设置页维持 max-w-4xl mx-auto p-6 零回归。
 
 import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import {
@@ -40,12 +40,13 @@ export function SettingsShell() {
 
   // startsWith 使 providers/:id 子路由也高亮「模型服务」。
   const isActive = (path: string) => location.pathname.startsWith(`/settings/${path}`)
+  const isProvidersWorkbench = location.pathname.startsWith('/settings/providers')
 
   // 手机分类下拉的当前值：取第一个匹配的分类，兜底 general
   const currentSectionPath = SECTIONS.find((item) => isActive(item.path))?.path ?? 'general'
 
   return (
-    <div className="app-shell flex flex-col md:flex-row w-full bg-bg-primary">
+    <div className="app-shell flex flex-col md:flex-row h-screen w-screen bg-bg-primary overflow-hidden">
       {/* 手机（<768px）：顶部一行——返回按钮 + 标题 + 分类下拉 */}
       <header className="md:hidden flex items-center gap-2 px-3 py-2 border-b border-border-base bg-bg-secondary shrink-0">
         <button
@@ -70,34 +71,41 @@ export function SettingsShell() {
         </select>
       </header>
 
-      <aside className="hidden md:flex flex-col w-64 shrink-0 h-full border-r border-border-base bg-bg-secondary">
-        {/* 顶部：返回应用 */}
-        <header className="flex items-center px-3 pt-3 shrink-0">
+      <aside className="hidden md:flex flex-col w-full md:w-16 lg:w-64 shrink-0 h-auto md:h-full border-r border-border-base bg-bg-secondary">
+        {/* 顶部：返回应用（平板图标态；桌面完整侧栏） */}
+        <header className="flex items-center justify-center lg:justify-start px-3 pt-3 pb-1 lg:pt-3 shrink-0">
           <button
+            type="button"
             onClick={() => navigate('/')}
-            className="flex items-center gap-1.5 px-2 py-1.5 text-sm text-text-secondary hover:text-text-primary hover:bg-bg-hover rounded-lg transition-colors"
+            title="返回应用"
+            className="flex items-center justify-center lg:justify-start gap-1.5 min-h-[40px] min-w-[40px] px-2 py-1.5 text-sm text-text-secondary hover:text-text-primary hover:bg-bg-hover rounded-lg transition-colors whitespace-nowrap"
             aria-label="返回应用"
           >
-            <ArrowLeft className="w-5 h-5" />
-            返回应用
+            <ArrowLeft className="w-5 h-5 shrink-0" />
+            <span className="hidden lg:inline">返回应用</span>
           </button>
         </header>
 
-        {/* 标题 */}
-        <div className="flex items-center gap-2 px-4 py-3 shrink-0">
-          <Settings className="w-5 h-5 text-text-secondary" />
-          <h2 className="text-lg font-semibold text-text-primary">设置</h2>
+        {/* 桌面端 / 平板端标题 */}
+        <div className="hidden md:flex items-center justify-center lg:justify-start gap-2 px-2 lg:px-4 py-3 shrink-0">
+          <Settings className="w-5 h-5 text-text-secondary shrink-0" />
+          <h2 className="hidden lg:block text-lg font-semibold text-text-primary">设置</h2>
         </div>
 
-        {/* 分类导航（竖向可滚动，未来分类追加到尾部） */}
-        <nav className="flex-1 flex flex-col gap-1 px-2 overflow-y-auto" aria-label="设置分类">
+        {/* 分类导航（平板图标态，桌面完整竖向） */}
+        <nav
+          className="flex flex-1 flex-col gap-1 px-2 overflow-y-auto"
+          aria-label="设置分类"
+        >
           {SECTIONS.map((item) => {
             const active = isActive(item.path)
             return (
               <button
                 key={item.path}
+                type="button"
+                title={item.label}
                 onClick={() => navigate(`/settings/${item.path}`)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg transition-colors ${
+                className={`shrink-0 md:w-full min-h-[40px] flex items-center justify-center lg:justify-start gap-2.5 px-3 md:px-0 lg:px-3 py-2 text-sm rounded-lg transition-colors whitespace-nowrap ${
                   active
                     ? 'text-primary-500 bg-primary-50'
                     : 'text-text-secondary hover:text-text-primary hover:bg-bg-hover'
@@ -105,14 +113,14 @@ export function SettingsShell() {
                 aria-current={active ? 'page' : undefined}
               >
                 <item.icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="hidden lg:inline">{item.label}</span>
               </button>
             )
           })}
         </nav>
 
-        {/* 版本 footer（沿用 Asider 惯例） */}
-        <footer className="shrink-0 border-t border-border-base">
+        {/* 版本 footer（桌面端展示，避免移动端/窄图标栏挤压） */}
+        <footer className="hidden lg:block shrink-0 border-t border-border-base">
           <div className="w-full text-center text-xs py-2 text-text-tertiary bg-bg-tertiary flex flex-col items-center">
             <span>MyCopilot Demo</span>
             <span>Author: @Azuxa616</span>
@@ -120,11 +128,25 @@ export function SettingsShell() {
         </footer>
       </aside>
 
-      <main className="flex-1 min-w-0 overflow-y-auto bg-bg-elevated text-text-primary">
-        <div className="max-w-4xl mx-auto p-4 md:p-6">
-          <Outlet />
-        </div>
-      </main>
+      {isProvidersWorkbench ? (
+        <main
+          data-testid="settings-main-workbench"
+          className="flex-1 min-w-0 min-h-0 overflow-hidden bg-bg-elevated text-text-primary flex flex-col"
+        >
+          <div className="w-full max-w-[1440px] h-full flex flex-col md:flex-row overflow-hidden">
+            <Outlet />
+          </div>
+        </main>
+      ) : (
+        <main
+          data-testid="settings-main-standard"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-bg-elevated text-text-primary"
+        >
+          <div className="max-w-4xl mx-auto p-4 md:p-6">
+            <Outlet />
+          </div>
+        </main>
+      )}
     </div>
   )
 }
