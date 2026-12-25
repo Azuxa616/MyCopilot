@@ -144,6 +144,7 @@ pnpm --filter server lint
 项目仍在持续迭代中。当前主线优先完善 Agent 工具安全、MCP/Skills 管理、后台任务和上下文处理；接口和数据结构可能随版本演进，扩展功能前建议先阅读 `docs/` 中的设计文档。
 
 - [内联可视化 L1 设计文档](docs/2026-12-14-rich-visual-output-l1.md)
+- [Provider 工作台设计规范](docs/DESIGN-provider-workbench.md)
 
 ## 许可证
 
