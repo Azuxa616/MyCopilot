@@ -204,6 +204,38 @@ describe('编辑弹窗内的能力区块', () => {
 });
 
 describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', () => {
+  const importPayload = {
+    version: 1 as const,
+    exportedAt: 1700000000000,
+    includeSecrets: false,
+    providers: [
+      {
+        name: 'Anthropic Claude',
+        type: 'anthropic' as const,
+        baseUrl: 'https://api.anthropic.com',
+        apiKey: '****',
+        enabled: true,
+        apiPathMode: 'auto' as const,
+        models: [{ name: 'claude-sonnet-4-20250514', enabled: true }],
+      },
+    ],
+  };
+
+  async function openImportModal() {
+    renderPage([makeModel()]);
+    await screen.findByText('deepseek-flash');
+    fireEvent.click(screen.getByRole('button', { name: /导入\/导出/ }));
+    expect(await screen.findByText('配置导入 / 导出')).toBeTruthy();
+  }
+
+  async function selectImportFile() {
+    const file = new File([JSON.stringify(importPayload)], 'providers.json', {
+      type: 'application/json',
+    });
+    fireEvent.change(screen.getByLabelText('选择配置文件'), { target: { files: [file] } });
+    expect(await screen.findByTestId('import-file-preview')).toBeTruthy();
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -470,22 +502,6 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
       });
 
       // 3. Upload JSON file & confirm import → displays dedup & error summary
-      const importPayload = {
-        version: 1 as const,
-        exportedAt: 1700000000000,
-        includeSecrets: false,
-        providers: [
-          {
-            name: 'Anthropic Claude',
-            type: 'anthropic' as const,
-            baseUrl: 'https://api.anthropic.com',
-            apiKey: '****',
-            enabled: true,
-            apiPathMode: 'auto' as const,
-            models: [{ name: 'claude-sonnet-4-20250514', enabled: true }],
-          },
-        ],
-      };
       const file = new File([JSON.stringify(importPayload)], 'providers.json', {
         type: 'application/json',
       });
@@ -519,6 +535,11 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
         expect(summary.textContent).toContain('跳过重复服务商：1');
         expect(summary.textContent).toContain('Blocked (baseUrl)：Blocked URL');
       });
+      expect(screen.getByText('配置导入 / 导出')).toBeTruthy();
+      expect(screen.getByTestId('import-parse-error').textContent).toContain('新增 1 个服务商、1 个模型');
+      expect(screen.getByTestId('import-parse-error').textContent).toContain('1 项被拒绝或校验失败');
+      expect(showMessageAlert.error).not.toHaveBeenCalled();
+      expect(api.fetchProviders).toHaveBeenCalledTimes(2);
 
       // 4. Oversized (> 1 MiB) file rejected client-side before calling API
       const hugeFile = new File(['x'.repeat(1024 * 1024 + 10)], 'huge.json', {
@@ -529,6 +550,9 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
       expect(screen.getByTestId('import-parse-error').textContent).toContain('1 MiB');
       expect(api.importProviderConfig).toHaveBeenCalledTimes(1);
     } finally {
+      await vi.waitFor(() => expect(revokeObjectUrlMock).toHaveBeenCalledTimes(2), {
+        timeout: 2000,
+      });
       Object.defineProperty(URL, 'createObjectURL', {
         configurable: true,
         writable: true,
@@ -541,5 +565,57 @@ describe('ProviderWorkbench 新工作台核心交互与 5 项验收检查点', (
       });
       anchorClickSpy.mockRestore();
     }
+  });
+
+  it('导入完全成功时通过 toast 展示新增与跳过数量，并自动关闭弹窗', async () => {
+    await openImportModal();
+    await selectImportFile();
+    vi.mocked(api.importProviderConfig).mockResolvedValueOnce({
+      importedProviders: 0,
+      skippedProviders: 1,
+      importedModels: 0,
+      skippedModels: 2,
+      errors: [],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /确认导入/ }));
+
+    await waitFor(() => {
+      expect(showMessageAlert.success).toHaveBeenCalledWith(
+        '导入完成：新增 0 个服务商、0 个模型，跳过 3 个重复项',
+      );
+      expect(screen.queryByText('配置导入 / 导出')).toBeNull();
+    });
+    expect(api.importProviderConfig).toHaveBeenCalledWith(importPayload);
+  });
+
+  it('JSON 解析失败时保留弹窗并在表单下方就地报错', async () => {
+    await openImportModal();
+    const invalidFile = new File(['{ invalid json'], 'invalid.json', {
+      type: 'application/json',
+    });
+
+    fireEvent.change(screen.getByLabelText('选择配置文件'), {
+      target: { files: [invalidFile] },
+    });
+
+    expect(await screen.findByTestId('import-parse-error')).toBeTruthy();
+    expect(screen.getByTestId('import-parse-error').textContent).toContain('无法解析所选 JSON 文件');
+    expect(screen.getByText('配置导入 / 导出')).toBeTruthy();
+    expect(api.importProviderConfig).not.toHaveBeenCalled();
+  });
+
+  it('导入接口失败时保留弹窗并就地展示错误，不弹全局错误提示', async () => {
+    await openImportModal();
+    await selectImportFile();
+    vi.mocked(api.importProviderConfig).mockRejectedValueOnce(new Error('网络连接失败'));
+
+    fireEvent.click(screen.getByRole('button', { name: /确认导入/ }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('import-parse-error').textContent).toContain('网络连接失败');
+    });
+    expect(screen.getByText('配置导入 / 导出')).toBeTruthy();
+    expect(showMessageAlert.error).not.toHaveBeenCalled();
   });
 });

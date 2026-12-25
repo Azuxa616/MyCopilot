@@ -154,26 +154,29 @@ function ConfigImportExportModalBody({
     if (!preview) return
     setImporting(true)
     setImportResult(null)
+    setParseError(null)
     try {
       const result = await api.importProviderConfig(preview.payload)
-      setImportResult(result)
       if (result.importedProviders > 0 || result.importedModels > 0) {
         await onImported()
       }
       if (result.errors.length === 0) {
         showMessageAlert.success(
-          `导入完成：新增 ${result.importedProviders} 个服务商、${result.importedModels} 个模型`,
+          `导入完成：新增 ${result.importedProviders} 个服务商、${result.importedModels} 个模型，跳过 ${result.skippedProviders + result.skippedModels} 个重复项`,
         )
+        setPreview(null)
+        setImportResult(null)
+        onOpenChange(false)
       } else {
-        showMessageAlert.error(
-          `导入部分完成：新增 ${result.importedProviders} 个服务商，${result.errors.length} 项校验未通过`,
+        setImportResult(result)
+        setParseError(
+          `导入未完全成功：新增 ${result.importedProviders} 个服务商、${result.importedModels} 个模型，${result.errors.length} 项被拒绝或校验失败。`,
         )
       }
     } catch (error) {
       console.error('Failed to import provider config:', error)
       const msg = error instanceof Error ? error.message : '导入配置失败'
       setParseError(msg)
-      showMessageAlert.error(msg)
     } finally {
       setImporting(false)
     }
