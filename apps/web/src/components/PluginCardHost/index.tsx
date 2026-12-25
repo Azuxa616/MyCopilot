@@ -6,7 +6,7 @@
 // cookie/token/DOM。超时或渲染器报错 → 兜底卡片（含可折叠原始 JSON）。
 // 宿主不含任何插件特化逻辑——卡片长什么样完全由插件渲染器决定。
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { api } from '../../api'
 
@@ -44,19 +44,27 @@ export interface PluginCardHostProps {
 export default function PluginCardHost({ pluginId, payload }: PluginCardHostProps) {
   const [html, setHtml] = useState<string | null>(htmlCache.get(pluginId) ?? null)
   const [failed, setFailed] = useState(false)
+  const [failedPayload, setFailedPayload] = useState<string | null>(null)
   const [height, setHeight] = useState(FALLBACK_HEIGHT)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const payloadRef = useRef(payload)
+  const readyRef = useRef(false)
   // 惰性初始化：整个挂载周期稳定不变（既是 data 属性也是消息协议标识）
   const [requestId] = useState(() => `pch-${crypto.randomUUID()}`)
   const [loadedFor, setLoadedFor] = useState(pluginId)
 
-  // 复用组件实例切换插件时在渲染期重置派生状态（react-docs「render-time
-  // state adjust」模式，规避 effect 内同步 setState 的级联渲染）。
+  // 复用组件实例切换插件或流式新载荷到达时在渲染期重置派生状态（react-docs
+  // 「render-time state adjust」模式，规避 effect 内同步 setState 的级联渲染，
+  // 同时避免流式半截 JSON 触发 error 后永久死锁，Fixes #16）。
   if (loadedFor !== pluginId) {
     setLoadedFor(pluginId)
     setHtml(htmlCache.get(pluginId) ?? null)
     setFailed(false)
+    setFailedPayload(null)
     setHeight(FALLBACK_HEIGHT)
+  } else if (failed && failedPayload !== null && failedPayload !== payload) {
+    setFailed(false)
+    setFailedPayload(null)
   }
 
   // 拉取渲染器入口（缓存命中时 html 非 null，effect 直接跳过；失败 → 兜底）
@@ -78,9 +86,21 @@ export default function PluginCardHost({ pluginId, payload }: PluginCardHostProp
     }
   }, [pluginId, html])
 
-  // postMessage 握手：render → rendered/error/open；超时兜底
+  // 始终同步最新 payload 到 ref；若渲染器已就绪则平滑重发 render（绝不通过
+  // iframe ref callback 反复重绑，消除流式半截 JSON 报错死锁与陈旧闭包，Fixes #16）。
+  useEffect(() => {
+    payloadRef.current = payload
+    if (!html || failed || !readyRef.current) return
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'render', requestId, payload },
+      '*',
+    )
+  }, [payload, html, failed, requestId])
+
+  // postMessage 握手：ready → render → rendered/error/open；超时兜底
   useEffect(() => {
     if (!html || failed) return
+    readyRef.current = false
     let handshakeDone = false
 
     const onMessage = (event: MessageEvent) => {
@@ -88,10 +108,10 @@ export default function PluginCardHost({ pluginId, payload }: PluginCardHostProp
       const data = event.data as RendererMessage
       if (!data || typeof data !== 'object') return
       if (data.type === 'ready') {
-        // 渲染器就绪（srcdoc 脚本异步加载，初始 render 消息可能在监听器
-        // 注册前发出而丢失）——就绪通知到达时重发一次 render。
+        readyRef.current = true
+        // 渲染器就绪时读取 payloadRef.current 发送最新载荷（规避陈旧闭包，Fixes #16）
         iframeRef.current?.contentWindow?.postMessage(
-          { type: 'render', requestId, payload },
+          { type: 'render', requestId, payload: payloadRef.current },
           '*',
         )
         return
@@ -105,6 +125,7 @@ export default function PluginCardHost({ pluginId, payload }: PluginCardHostProp
         }
       } else if (data.type === 'error') {
         setFailed(true)
+        setFailedPayload(payloadRef.current)
       } else if (data.type === 'open') {
         // 沙箱内无 allow-popups：跳转由宿主代为执行（仅放行 https，防任意协议）
         if (typeof data.url === 'string' && data.url.startsWith('https://')) {
@@ -118,18 +139,11 @@ export default function PluginCardHost({ pluginId, payload }: PluginCardHostProp
     }, RENDER_TIMEOUT_MS)
 
     return () => {
+      readyRef.current = false
       window.removeEventListener('message', onMessage)
       clearTimeout(timer)
     }
   }, [html, failed, requestId])
-
-  const sendRender = useCallback(
-    (frame: HTMLIFrameElement | null) => {
-      iframeRef.current = frame
-      frame?.contentWindow?.postMessage({ type: 'render', requestId, payload }, '*')
-    },
-    [requestId, payload],
-  )
 
   if (failed) {
     return (
@@ -161,7 +175,7 @@ export default function PluginCardHost({ pluginId, payload }: PluginCardHostProp
     >
       {html ? (
         <iframe
-          ref={sendRender}
+          ref={iframeRef}
           title={`插件卡片 ${pluginId}`}
           sandbox="allow-scripts"
           srcDoc={html}

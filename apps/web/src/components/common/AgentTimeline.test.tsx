@@ -235,4 +235,70 @@ describe('AgentTimeline', () => {
     expect(container.textContent).not.toContain('正在生成问题卡片')
     unmount()
   })
+
+  it('render_visual 与 read_visual_asset 展示简洁摘要态，不在时间线倾倒大段 HTML 源码', () => {
+    const rawHtmlMarker = '<svg data-secret-huge-markup="SHOULD_NOT_DUMP_IN_TIMELINE"></svg>'
+    const renderResult = JSON.stringify([
+      {
+        type: 'text',
+        text: JSON.stringify({
+          kind: 'visual',
+          assetId: 'vis-tl-1',
+          title: '快排分区动画',
+          summary: '双指针划分过程',
+          initHeight: 360,
+          anchor: '::visual[vis-tl-1]',
+        }),
+      },
+    ])
+    const readResult = JSON.stringify([
+      {
+        type: 'text',
+        text: JSON.stringify({
+          assetId: 'vis-tl-1',
+          title: '快排分区动画',
+          summary: '双指针划分过程',
+          initHeight: 360,
+          mimeType: 'text/html',
+          html: rawHtmlMarker,
+          createdAt: 1,
+        }),
+      },
+    ])
+
+    const { container, unmount } = renderTimeline([
+      tool({
+        id: 'tc-rv',
+        name: 'render_visual',
+        status: 'done',
+        args: JSON.stringify({ title: '快排分区动画', summary: '双指针划分过程', html: rawHtmlMarker }),
+        result: renderResult,
+        endedAt: 1800,
+      }),
+      tool({
+        id: 'tc-read',
+        name: 'read_visual_asset',
+        status: 'done',
+        args: JSON.stringify({ assetId: 'vis-tl-1' }),
+        result: readResult,
+        endedAt: 1900,
+      }),
+    ])
+
+    const rows = container.querySelectorAll('[data-testid="visual-timeline-entry"]')
+    expect(rows).toHaveLength(2)
+    expect(container.textContent).toContain('快排分区动画')
+
+    // 点击展开两条条目后仍不倾倒原始 HTML 源码
+    rows.forEach((row) => {
+      const btn = row.querySelector('button') as HTMLButtonElement
+      act(() => {
+        btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    })
+    expect(container.textContent).toContain('双指针划分过程')
+    expect(container.textContent).toContain('::visual[vis-tl-1]')
+    expect(container.textContent).not.toContain('SHOULD_NOT_DUMP_IN_TIMELINE')
+    unmount()
+  })
 })

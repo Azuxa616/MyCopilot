@@ -45,11 +45,38 @@ export function SettingsShell() {
   const isActive = (path: string) => location.pathname.startsWith(`/settings/${path}`)
   const isProvidersWorkbench = location.pathname.startsWith('/settings/providers')
 
+  // 手机分类下拉的当前值：取第一个匹配的分类，兜底 general
+  const currentSectionPath = SECTIONS.find((item) => isActive(item.path))?.path ?? 'general'
+
   return (
-    <div className="flex flex-col md:flex-row h-screen w-screen bg-bg-primary overflow-hidden">
-      <aside className="flex flex-col w-full md:w-16 lg:w-64 shrink-0 h-auto md:h-full border-b md:border-b-0 md:border-r border-border-base bg-bg-secondary">
-        {/* 顶部：返回应用 + 标题（移动端单行紧凑；平板图标态；桌面完整侧栏） */}
-        <header className="flex items-center justify-between md:justify-center lg:justify-start px-3 py-2 md:pt-3 md:pb-1 lg:px-3 lg:pt-3 shrink-0">
+    <div className="app-shell flex flex-col md:flex-row h-screen w-screen bg-bg-primary overflow-hidden">
+      {/* 手机（<768px）：顶部一行——返回按钮 + 标题 + 分类下拉 */}
+      <header className="md:hidden flex items-center gap-2 px-3 py-2 border-b border-border-base bg-bg-secondary shrink-0">
+        <button
+          onClick={() => navigate('/')}
+          className="shrink-0 p-1.5 -ml-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
+          aria-label="返回应用"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <h2 className="text-base font-semibold text-text-primary shrink-0">设置</h2>
+        <select
+          value={currentSectionPath}
+          onChange={(e) => navigate(`/settings/${e.target.value}`)}
+          className="flex-1 min-w-0 px-3 py-1.5 text-sm text-text-primary bg-bg-primary border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all"
+          aria-label="设置分类"
+        >
+          {SECTIONS.map((item) => (
+            <option key={item.path} value={item.path}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+      </header>
+
+      <aside className="hidden md:flex flex-col w-full md:w-16 lg:w-64 shrink-0 h-auto md:h-full border-r border-border-base bg-bg-secondary">
+        {/* 顶部：返回应用（平板图标态；桌面完整侧栏） */}
+        <header className="flex items-center justify-center lg:justify-start px-3 pt-3 pb-1 lg:pt-3 shrink-0">
           <button
             type="button"
             onClick={() => navigate('/')}
@@ -58,13 +85,8 @@ export function SettingsShell() {
             aria-label="返回应用"
           >
             <ArrowLeft className="w-5 h-5 shrink-0" />
-            <span className="md:hidden lg:inline">返回应用</span>
+            <span className="hidden lg:inline">返回应用</span>
           </button>
-
-          <div className="flex items-center gap-1.5 md:hidden">
-            <Settings className="w-4 h-4 text-text-secondary" />
-            <h2 className="text-base font-semibold text-text-primary">设置</h2>
-          </div>
         </header>
 
         {/* 桌面端 / 平板端标题 */}
@@ -73,9 +95,9 @@ export function SettingsShell() {
           <h2 className="hidden lg:block text-lg font-semibold text-text-primary">设置</h2>
         </div>
 
-        {/* 分类导航（移动端横向可滚动，平板图标态，桌面完整竖向） */}
+        {/* 分类导航（平板图标态，桌面完整竖向） */}
         <nav
-          className="flex flex-row md:flex-col gap-1 px-2 pb-2 md:pb-0 overflow-x-auto md:overflow-x-visible md:overflow-y-auto md:flex-1"
+          className="flex flex-1 flex-col gap-1 px-2 overflow-y-auto"
           aria-label="设置分类"
         >
           {SECTIONS.map((item) => {
@@ -94,7 +116,7 @@ export function SettingsShell() {
                 aria-current={active ? 'page' : undefined}
               >
                 <item.icon className="w-4 h-4 shrink-0" />
-                <span className="md:hidden lg:inline">{item.label}</span>
+                <span className="hidden lg:inline">{item.label}</span>
               </button>
             )
           })}
@@ -123,7 +145,7 @@ export function SettingsShell() {
           data-testid="settings-main-standard"
           className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-bg-elevated text-text-primary"
         >
-          <div className="max-w-4xl mx-auto p-6">
+          <div className="max-w-4xl mx-auto p-4 md:p-6">
             <Outlet />
           </div>
         </main>
