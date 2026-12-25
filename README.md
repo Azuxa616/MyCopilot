@@ -1,6 +1,6 @@
 # MyCopilot
 
-一个可自托管的全栈 AI 对话应用：用熟悉的聊天界面连接 OpenAI 兼容模型，并在同一个工作区里管理会话、模型供应商、Skills、工具和 MCP 服务。
+一个可自托管的全栈 AI 对话应用：用熟悉的聊天界面连接 OpenAI 兼容、Anthropic、Google Gemini 原生服务与本地 Ollama，并在同一个工作区里管理会话、模型供应商、Skills、工具和 MCP 服务。
 
 MyCopilot 面向两类使用者：
 
@@ -13,19 +13,20 @@ MyCopilot 面向两类使用者：
 
 - 多会话管理：新建、切换、删除会话，并在 SQLite 中保存历史消息。
 - 流式回复：通过 SSE 实时显示模型输出，支持停止正在进行的生成。
-- Markdown 消息：支持 GFM、表格、链接、代码块和语法高亮。
+- Markdown 消息：支持 GFM、表格、链接、代码块和语法高亮，使用 `rehype-sanitize` 清洗 HTML。
+- 内联可视化输出：Agent 可通过 `render_visual` 生成富文本 / SVG 短动画图解，经统一安全沙箱宿主内联渲染于消息流，支持高度自适应、源码折叠/复制与全屏查看；`read_visual_asset` 可读取已有可视化资产。
 - 附件资产：附件统一资产化——上传即持久化到服务端文件系统（`DATA_DIR/attachments/`），消息以资产 id 引用；支持文本、Markdown、CSV、DOCX、PDF（文本提取）与图片（PNG/JPG/GIF/WebP，经 OpenAI 兼容 `image_url` 发送给 vision 模型，历史轮自动降级 `detail`）；单个附件默认限制为 10 MB。
 - 上下文处理：服务端会根据上下文预算截断历史消息，并可生成会话摘要，避免长对话无限增长。
 
 ### 模型与服务配置
 
-- Provider / Model 管理：配置多个 OpenAI 兼容或 Ollama 服务，按会话选择模型。
+- Provider / Model 管理：支持 OpenAI 兼容、Ollama、Anthropic 原生 Messages API 与 Gemini 原生协议，提供服务商预设、连接测试、远程模型拉取与批量添加、模型排序和默认模型设置；支持 Provider 配置 JSON 导入/导出，默认脱敏，仅显式 `includeSecrets=true` 时包含明文，导入自动去重、校验且脱敏占位符不覆盖已有密钥。
 - Token 认证：服务端使用 Bearer Token 保护 API；首次启动时可从日志获取自动生成的 token。
 - 本地数据：会话、消息、Provider、模型和工具配置保存在服务端 SQLite 数据库中。
 
 ### Agent 能力
 
-- **内置工具**：包含计算、编码/解码、哈希、JSON 格式化、UUID、当前时间，以及 HTTP 获取和网页搜索等工具。
+- **内置工具**：包含计算、编码/解码、哈希、JSON 格式化、UUID、当前时间、`render_visual`（可视化图/富文本/SVG 短动画渲染）、`read_visual_asset`（可视化资产读取），以及 HTTP 获取和网页搜索等工具。
 - **工具安全策略**：安全工具可直接执行；受限工具需要在会话内确认；高风险工具每次调用都需要确认。
 - **模型能力探测**：模型带三态图片输入能力标记（支持/不支持/未知）与来源（手动/探测/目录/服务方）；设置页可一键发送小图实测，日常带图请求的成败会自动修正记录。
 - **Skills**：通过 Markdown 定义可复用的工作方式，可在界面中管理，也可以从目录同步。
@@ -134,13 +135,15 @@ pnpm --filter server lint
 ## 数据与安全提示
 
 - `apps/server/data/` 和 Docker 的数据卷包含 SQLite 数据，请做好备份；这些运行时数据不应提交到 Git。
-- Provider API Key 保存在服务端数据库中。请限制数据库目录的访问权限，并在生产环境使用强随机的 `AUTH_TOKEN`。
+- Provider API Key 保存在服务端数据库中。请限制数据库目录的访问权限，并在生产环境使用强随机的 `AUTH_TOKEN`；包含明文密钥的配置导出文件需妥善保管。
 - MCP 和工具可能访问外部网络或执行本地命令。只连接你信任的服务，并在启用前检查工具的安全等级与参数范围。
 - `GET /api/health` 是公开健康检查接口，其他 `/api/*` 接口默认需要 Bearer Token。
 
 ## 开发状态
 
 项目仍在持续迭代中。当前主线优先完善 Agent 工具安全、MCP/Skills 管理、后台任务和上下文处理；接口和数据结构可能随版本演进，扩展功能前建议先阅读 `docs/` 中的设计文档。
+
+- [内联可视化 L1 设计文档](docs/2026-12-14-rich-visual-output-l1.md)
 
 ## 许可证
 
