@@ -6,6 +6,7 @@
 // - Mobile (< 768px): 转为顶部紧凑横排导航条 (flex-col md:flex-row)，释放全宽给工作台单栏钻取；
 // - /settings/providers* 放宽为宽幅主从双栏容器，其余 5 个设置页维持 max-w-4xl mx-auto p-6 零回归。
 
+import { lazy, Suspense } from 'react'
 import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import {
   Settings,
@@ -18,6 +19,8 @@ import {
   Puzzle,
 } from 'lucide-react'
 import { useConfigStore } from '../../store/configStore'
+
+const AlertContainer = lazy(() => import('../../components/common/Alert'))
 
 /** 设置分类清单：新增分类在此追加一行（竖向导航天然可扩展）。 */
 const SECTIONS = [
@@ -125,6 +128,10 @@ export function SettingsShell() {
           </div>
         </main>
       )}
+
+      <Suspense fallback={null}>
+        <AlertContainer />
+      </Suspense>
     </div>
   )
 }

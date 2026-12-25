@@ -1,12 +1,18 @@
 // SettingsShell.test.tsx — 设置壳：分类导航渲染、当前项高亮、demo 角色重定向。
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ReactElement } from 'react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { SettingsShell } from '../SettingsShell'
 import { useConfigStore } from '../../../store/configStore'
+import '../../../components/common/Alert'
+import {
+  getAlerts,
+  removeAlert,
+  showMessageAlert,
+} from '../../../components/common/Alert/alertUtils'
 
 // React 19 requires this flag for act() to work correctly.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -25,7 +31,9 @@ async function renderAsync(ui: ReactElement): Promise<{
   return {
     container,
     unmount: () => {
-      act(() => root.unmount())
+      act(() => {
+        root.unmount()
+      })
       container.remove()
     },
   }
@@ -52,6 +60,12 @@ describe('SettingsShell', () => {
   beforeEach(() => {
     useConfigStore.setState({ role: 'admin' })
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    act(() => {
+      getAlerts().forEach((alert) => removeAlert(alert.id))
+    })
   })
 
   it('渲染分类导航项并高亮当前路由', async () => {
@@ -131,6 +145,26 @@ describe('SettingsShell', () => {
       </MemoryRouter>,
     )
     expect(container.querySelector('[data-testid="probe"]')?.textContent).toBe('/')
+    unmount()
+  })
+
+  it('挂载真实 AlertContainer 并在设置路由显示全局成功 toast', async () => {
+    const { unmount } = await renderAsync(shellRoutes())
+
+    await act(async () => {
+      showMessageAlert.success('导入完成：新增 1 个服务商、2 个模型，跳过 3 个重复项')
+    })
+
+    await vi.waitFor(() => {
+      const alerts = document.body.querySelectorAll('[role="alert"]')
+      expect(alerts).toHaveLength(1)
+      expect(alerts[0]?.textContent).toContain(
+        '导入完成：新增 1 个服务商、2 个模型，跳过 3 个重复项',
+      )
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
     unmount()
   })
 })
