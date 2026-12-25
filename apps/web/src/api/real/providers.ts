@@ -6,10 +6,12 @@ import type {
     CreateProviderParams,
     FetchedModelItem,
     FetchModelsDraftParams,
+    ImportProviderConfigResult,
     Model,
     ModelTestChatResult,
     ProbeVisionResponse,
     Provider,
+    ProviderConfigExportPayload,
     ProviderTestResult,
     TestDraftProviderParams,
     UpdateModelParams,
@@ -87,6 +89,27 @@ export async function fetchRemoteModelsDraft(params: FetchModelsDraftParams): Pr
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
+        timeout: 30000,
+    });
+    return response.data;
+}
+
+export async function exportProviderConfig(includeSecrets = false): Promise<ProviderConfigExportPayload> {
+    const query = includeSecrets ? '?includeSecrets=true' : '';
+    const response = await enhancedFetch<{ data: ProviderConfigExportPayload }>(`/api/providers/export${query}`, {
+        method: 'GET',
+        timeout: 30000,
+    });
+    return response.data;
+}
+
+export async function importProviderConfig(
+    payload: ProviderConfigExportPayload,
+): Promise<ImportProviderConfigResult> {
+    const response = await enhancedFetch<{ data: ImportProviderConfigResult }>('/api/providers/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
         timeout: 30000,
     });
     return response.data;

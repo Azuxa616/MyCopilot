@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  ArrowUpDown,
   Download,
   Eye,
   EyeOff,
@@ -38,6 +39,7 @@ import Switch from '../common/Switch'
 import { ProviderTypeBadge } from '../common/Badge'
 import { showMessageAlert } from '../common/Alert/alertUtils'
 import ModelFormModal from '../ModelFormModal'
+import ConfigImportExportModal from './ConfigImportExportModal'
 import ConfirmModal from './ConfirmModal'
 import EndpointPreviewBox from './EndpointPreviewBox'
 import ExtraHeadersEditor from './ExtraHeadersEditor'
@@ -66,6 +68,40 @@ interface DraftProviderState {
 }
 
 type HealthStatus = 'idle' | 'ok' | 'error'
+
+function getProviderAvatarClass(type: ProviderType): string {
+  switch (type) {
+    case 'ollama':
+      return 'bg-success/10 text-success-dark'
+    case 'anthropic':
+      return 'bg-warning/15 text-warning-dark'
+    case 'gemini':
+      return 'bg-violet-100 text-violet-700'
+    default:
+      return 'bg-primary-50 text-primary-600'
+  }
+}
+
+const PROTOCOL_HELPER_TEXT: Record<ProviderType, string> = {
+  openai: 'OpenAI Chat Completions 兼容协议（Authorization: Bearer），支持多数云端与本地兼容网关。',
+  anthropic: 'Anthropic 原生 Messages API（x-api-key + anthropic-version），支持流式、工具调用与图片输入。',
+  gemini: 'Google Gemini 原生协议（x-goog-api-key Header），支持 generateContent SSE、函数调用与多模态图片。',
+  ollama: 'Ollama 本地原生协议（/api/chat + /api/tags），免 API Key 即可使用。',
+}
+
+const BASE_URL_PLACEHOLDER: Record<ProviderType, string> = {
+  openai: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  ollama: 'http://localhost:11434',
+}
+
+const API_KEY_PLACEHOLDER: Record<ProviderType, string> = {
+  openai: '请输入 API Key（如 sk-...）',
+  anthropic: '请输入 Anthropic API Key（如 sk-ant-...）',
+  gemini: '请输入 Google AI Studio API Key（如 AIza...）',
+  ollama: '本地/免鉴权服务可留空',
+}
 
 function getProviderAbbr(provider: { name: string; presetId?: string }): string {
   const preset = getProviderPreset(provider.presetId)
@@ -188,6 +224,7 @@ export function ProviderWorkbench() {
 
   // Modals
   const [presetModalOpen, setPresetModalOpen] = useState(false)
+  const [importExportModalOpen, setImportExportModalOpen] = useState(false)
   const [modelModalOpen, setModelModalOpen] = useState(false)
   const [modelModalMode, setModelModalMode] = useState<'create' | 'edit'>('create')
   const [editingModel, setEditingModel] = useState<Model | undefined>(undefined)
@@ -873,14 +910,25 @@ export function ProviderWorkbench() {
                 {providers.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setPresetModalOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg bg-primary-500 text-text-inverse hover:bg-primary-600 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              添加
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setImportExportModalOpen(true)}
+                title="导入或导出服务商配置 JSON"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-border-base bg-bg-elevated text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+                导入/导出
+              </button>
+              <button
+                type="button"
+                onClick={() => setPresetModalOpen(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg bg-primary-500 text-text-inverse hover:bg-primary-600 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                添加
+              </button>
+            </div>
           </div>
 
           <div className="relative">
@@ -980,11 +1028,9 @@ export function ProviderWorkbench() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="relative shrink-0">
                       <span
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold ${
-                          provider.type === 'ollama'
-                            ? 'bg-success/10 text-success-dark'
-                            : 'bg-primary-50 text-primary-600'
-                        }`}
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold ${getProviderAvatarClass(
+                          provider.type,
+                        )}`}
                       >
                         {getProviderAbbr(provider)}
                       </span>
@@ -1087,11 +1133,9 @@ export function ProviderWorkbench() {
               <div className="px-5 py-3.5 border-b border-border-light flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 ${
-                      form.type === 'ollama'
-                        ? 'bg-success/10 text-success-dark'
-                        : 'bg-primary-50 text-primary-600'
-                    }`}
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 ${getProviderAvatarClass(
+                      form.type,
+                    )}`}
                   >
                     {getProviderAbbr({ name: form.name || 'AI', presetId: form.presetId })}
                   </span>
@@ -1170,6 +1214,7 @@ export function ProviderWorkbench() {
                       协议类型 <span className="text-error">*</span>
                     </span>
                     <select
+                      aria-label="协议类型"
                       value={form.type}
                       onChange={(e) =>
                         setForm({ ...form, type: e.target.value as ProviderType })
@@ -1177,8 +1222,16 @@ export function ProviderWorkbench() {
                       className="px-3 py-2 text-sm font-normal text-text-primary bg-bg-elevated border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
                     >
                       <option value="openai">OpenAI 兼容 (openai)</option>
+                      <option value="anthropic">Anthropic 原生 (anthropic)</option>
+                      <option value="gemini">Google Gemini 原生 (gemini)</option>
                       <option value="ollama">Ollama 原生 (ollama)</option>
                     </select>
+                    <span
+                      data-testid="protocol-helper-text"
+                      className="text-[11px] font-normal text-text-tertiary leading-relaxed"
+                    >
+                      {PROTOCOL_HELPER_TEXT[form.type]}
+                    </span>
                   </label>
                 </div>
 
@@ -1240,7 +1293,7 @@ export function ProviderWorkbench() {
                               ? '留空保持现有密钥不变，输入新值可覆盖'
                               : isKeyOptional
                                 ? '本地/免鉴权服务可留空'
-                                : '请输入 API Key（如 sk-...）'
+                                : API_KEY_PLACEHOLDER[form.type]
                         }
                         className="w-full pl-3 pr-9 py-2 text-sm font-mono text-text-primary bg-bg-elevated border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-55"
                       />
@@ -1286,11 +1339,7 @@ export function ProviderWorkbench() {
                       type="text"
                       value={form.baseUrl}
                       onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-                      placeholder={
-                        form.type === 'ollama'
-                          ? 'http://localhost:11434'
-                          : 'https://api.openai.com/v1'
-                      }
+                      placeholder={BASE_URL_PLACEHOLDER[form.type]}
                       className="px-3 py-2 text-sm font-mono font-normal text-text-primary bg-bg-elevated border border-border-base rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
                     />
                   </label>
@@ -1612,6 +1661,13 @@ export function ProviderWorkbench() {
         open={presetModalOpen}
         onOpenChange={setPresetModalOpen}
         onSelect={handleSelectPreset}
+      />
+
+      <ConfigImportExportModal
+        open={importExportModalOpen}
+        onOpenChange={setImportExportModalOpen}
+        providerCount={providers.length}
+        onImported={loadInitialData}
       />
 
       <FetchModelsModal

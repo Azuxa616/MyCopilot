@@ -42,7 +42,11 @@ export default function PresetPickerModal({
                     className={`w-7 h-7 rounded-lg shrink-0 flex items-center justify-center text-xs font-semibold ${
                       preset.type === 'ollama'
                         ? 'bg-success/10 text-success-dark'
-                        : 'bg-primary-50 text-primary-600'
+                        : preset.type === 'anthropic'
+                          ? 'bg-warning/15 text-warning-dark'
+                          : preset.type === 'gemini'
+                            ? 'bg-violet-100 text-violet-700'
+                            : 'bg-primary-50 text-primary-600'
                     }`}
                   >
                     {preset.abbr}

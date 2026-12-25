@@ -6,7 +6,7 @@
  * to normalize differences in API endpoints, request/response formats,
  * and error handling.
  */
-import type { ApiPathMode, StreamEvent, ToolCall, WireImagePart } from '@my-copilot/shared';
+import type { ApiPathMode, ProviderType, StreamEvent, ToolCall, WireImagePart } from '@my-copilot/shared';
 
 /** OpenAI-compatible chat message format (internal to server, not exported to shared) */
 export interface ChatMessage {
@@ -68,18 +68,26 @@ export interface AdapterStreamOptions {
   parallelToolCalls?: boolean;
 }
 
+/** Non-streaming chat completion result returned by adapters that support synchronous generation. */
+export interface ChatCompletionResult {
+  content: string;
+  toolCalls: ToolCall[];
+  finishReason: 'stop' | 'tool_calls' | 'length';
+  reasoning?: string;
+}
+
 /**
  * Provider adapter interface.
  *
  * Each implementation handles:
- * - Endpoint differences (OpenAI /v1/chat/completions vs Ollama /api/chat)
+ * - Endpoint differences (OpenAI /v1/chat/completions, Ollama /api/chat, Anthropic /v1/messages, Gemini :streamGenerateContent)
  * - Request body format differences
  * - Response stream parsing differences
  * - Error format differences
  */
 export interface ProviderAdapter {
   /** Provider type identifier */
-  readonly type: 'openai' | 'ollama';
+  readonly type: ProviderType;
 
   /**
    * Stream a chat completion from the provider.

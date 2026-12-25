@@ -8,7 +8,7 @@ import {
   type ProviderTestResult,
   type ProviderType,
 } from '@my-copilot/shared';
-import { getAdapter, ProviderError } from './index.js';
+import { DEFAULT_ANTHROPIC_VERSION, getAdapter, ProviderError } from './index.js';
 import { checkProviderUrlSsrf, safeProviderFetch, SsrfBlockedError } from './ssrf.js';
 
 export interface ProviderRequestOptions {
@@ -26,19 +26,34 @@ function buildProbeHeaders(
     ...(extraHeaders ?? {}),
     Accept: 'application/json',
   };
-  const hasCustomAuth = Object.keys(headers).some(
-    (key) => key.toLowerCase() === 'authorization',
-  );
-  if (type === 'openai' && apiKey && !hasCustomAuth) {
+  const lowerKeys = new Set(Object.keys(headers).map((key) => key.toLowerCase()));
+
+  if (type === 'openai' && apiKey && !lowerKeys.has('authorization')) {
     headers['Authorization'] = `Bearer ${apiKey}`;
+  } else if (type === 'anthropic') {
+    if (!lowerKeys.has('anthropic-version')) {
+      headers['anthropic-version'] = DEFAULT_ANTHROPIC_VERSION;
+    }
+    if (apiKey && !lowerKeys.has('x-api-key')) {
+      headers['x-api-key'] = apiKey;
+    }
+  } else if (type === 'gemini') {
+    if (apiKey && !lowerKeys.has('x-goog-api-key') && !lowerKeys.has('authorization')) {
+      headers['x-goog-api-key'] = apiKey;
+    }
   }
   return headers;
 }
 
-function extractModelIds(type: ProviderType, payload: unknown): string[] {
+interface ExtractedModelEntry {
+  id: string;
+  name: string;
+}
+
+function extractModelEntries(type: ProviderType, payload: unknown): ExtractedModelEntry[] {
   if (!payload || typeof payload !== 'object') return [];
 
-  const ids: string[] = [];
+  const entries: ExtractedModelEntry[] = [];
   if (type === 'ollama') {
     const models = (payload as { models?: unknown }).models;
     if (Array.isArray(models)) {
@@ -50,11 +65,61 @@ function extractModelIds(type: ProviderType, payload: unknown): string[] {
             : typeof item.model === 'string'
               ? item.model.trim()
               : '';
-          if (id) ids.push(id);
+          if (id) entries.push({ id, name: id });
         }
       }
     }
-    return ids;
+    return entries;
+  }
+
+  if (type === 'anthropic') {
+    const data = Array.isArray((payload as { data?: unknown }).data)
+      ? ((payload as { data: unknown[] }).data)
+      : [];
+    for (const entry of data) {
+      if (entry && typeof entry === 'object') {
+        const item = entry as { id?: unknown; display_name?: unknown };
+        const id = typeof item.id === 'string' ? item.id.trim() : '';
+        if (!id) continue;
+        const displayName =
+          typeof item.display_name === 'string' && item.display_name.trim()
+            ? item.display_name.trim()
+            : id;
+        entries.push({ id, name: displayName });
+      }
+    }
+    return entries;
+  }
+
+  if (type === 'gemini') {
+    const models = Array.isArray((payload as { models?: unknown }).models)
+      ? ((payload as { models: unknown[] }).models)
+      : [];
+    for (const entry of models) {
+      if (entry && typeof entry === 'object') {
+        const item = entry as {
+          name?: unknown;
+          displayName?: unknown;
+          supportedGenerationMethods?: unknown;
+        };
+        if (
+          Array.isArray(item.supportedGenerationMethods) &&
+          item.supportedGenerationMethods.length > 0 &&
+          !item.supportedGenerationMethods.includes('generateContent')
+        ) {
+          continue;
+        }
+        const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+        const id = rawName.replace(/^models\//i, '').trim();
+        if (!id) continue;
+        const displayName =
+          typeof item.displayName === 'string' && item.displayName.trim()
+            ? item.displayName.trim()
+            : id;
+        entries.push({ id, name: displayName });
+      }
+    }
+    return entries;
   }
 
   // OpenAI-compatible responses: { data: [{ id }] } (or fallback array / { models })
@@ -68,7 +133,8 @@ function extractModelIds(type: ProviderType, payload: unknown): string[] {
 
   for (const entry of list) {
     if (typeof entry === 'string' && entry.trim()) {
-      ids.push(entry.trim());
+      const id = entry.trim();
+      entries.push({ id, name: id });
     } else if (entry && typeof entry === 'object') {
       const item = entry as { id?: unknown; name?: unknown };
       const id = typeof item.id === 'string'
@@ -76,10 +142,10 @@ function extractModelIds(type: ProviderType, payload: unknown): string[] {
         : typeof item.name === 'string'
           ? item.name.trim()
           : '';
-      if (id) ids.push(id);
+      if (id) entries.push({ id, name: id });
     }
   }
-  return ids;
+  return entries;
 }
 
 export async function testProvider(
@@ -124,7 +190,7 @@ export async function testProvider(
       let modelCount: number | undefined;
       try {
         const json = await res.json();
-        const ids = extractModelIds(type, json);
+        const ids = extractModelEntries(type, json).map((entry) => entry.id);
         if (ids.length > 0) {
           modelCount = new Set(ids).size;
         }
@@ -227,18 +293,24 @@ export async function fetchRemoteModels(
     }
 
     const payload: unknown = await res.json();
-    const uniqueIds = Array.from(new Set(extractModelIds(type, payload))).sort((a, b) =>
-      a.localeCompare(b),
+    const dedupMap = new Map<string, ExtractedModelEntry>();
+    for (const entry of extractModelEntries(type, payload)) {
+      if (!dedupMap.has(entry.id)) {
+        dedupMap.set(entry.id, entry);
+      }
+    }
+    const uniqueEntries = Array.from(dedupMap.values()).sort((a, b) =>
+      a.id.localeCompare(b.id),
     );
 
     const existing = options?.existingModelNames;
-    return uniqueIds.map((id): FetchedModelItem => {
-      const suggestedVision = matchVisionCatalog(id);
+    return uniqueEntries.map((entry): FetchedModelItem => {
+      const suggestedVision = matchVisionCatalog(entry.id);
       return {
-        id,
-        name: id,
+        id: entry.id,
+        name: entry.name,
         ...(suggestedVision ? { suggestedVision } : {}),
-        ...(existing ? { alreadyAdded: existing.has(id) } : {}),
+        ...(existing ? { alreadyAdded: existing.has(entry.id) } : {}),
       };
     });
   } catch (err) {

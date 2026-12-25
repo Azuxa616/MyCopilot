@@ -1,4 +1,4 @@
-import type { ApiPathMode, Job, Message, MessagePart } from '@my-copilot/shared';
+import type { ApiPathMode, Job, Message, MessagePart, ProviderType } from '@my-copilot/shared';
 import {
   claimJob,
   completeJob,
@@ -31,7 +31,7 @@ interface AgentLoopJobPayload {
   enforcedSkillIds?: string[];
   /** @会话 引用携带的目标会话 id（runner 注入摘要 + 追加 read_session 工具）。 */
   referencedSessionIds?: string[];
-  adapterType: 'openai' | 'ollama';
+  adapterType: ProviderType;
   adapterConfig: {
     baseUrl: string;
     apiKey?: string;

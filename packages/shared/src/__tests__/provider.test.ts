@@ -1,13 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import type {
-  ProviderType,
-  Provider,
-  Model,
-  ProviderTestResult,
-  CreateProviderParams,
-  UpdateProviderParams,
-  CreateModelParams,
-  UpdateModelParams,
+import {
+  isProviderType,
+  PROVIDER_CONFIG_EXPORT_VERSION,
+  PROVIDER_TYPES,
+  type ProviderType,
+  type Provider,
+  type Model,
+  type ProviderTestResult,
+  type CreateProviderParams,
+  type UpdateProviderParams,
+  type CreateModelParams,
+  type UpdateModelParams,
+  type ProviderConfigExportPayload,
 } from '../provider.js';
 
 describe('Provider types', () => {
@@ -16,6 +20,39 @@ describe('Provider types', () => {
     const ollama: ProviderType = 'ollama';
     expect(openai).toBe('openai');
     expect(ollama).toBe('ollama');
+  });
+
+  it('ProviderType also supports anthropic and gemini with runtime guard', () => {
+    const anthropic: ProviderType = 'anthropic';
+    const gemini: ProviderType = 'gemini';
+    expect(anthropic).toBe('anthropic');
+    expect(gemini).toBe('gemini');
+    expect(PROVIDER_TYPES).toEqual(['openai', 'ollama', 'anthropic', 'gemini']);
+    expect(isProviderType('anthropic')).toBe(true);
+    expect(isProviderType('gemini')).toBe(true);
+    expect(isProviderType('unknown')).toBe(false);
+    expect(isProviderType(null)).toBe(false);
+  });
+
+  it('supports strongly typed ProviderConfigExportPayload', () => {
+    const payload: ProviderConfigExportPayload = {
+      version: PROVIDER_CONFIG_EXPORT_VERSION,
+      exportedAt: 1700000000000,
+      includeSecrets: false,
+      providers: [
+        {
+          name: 'Anthropic Claude',
+          type: 'anthropic',
+          baseUrl: 'https://api.anthropic.com',
+          apiKey: '****',
+          enabled: true,
+          apiPathMode: 'auto',
+          models: [{ name: 'claude-sonnet-4-20250514', enabled: true }],
+        },
+      ],
+    };
+    expect(payload.version).toBe(1);
+    expect(payload.providers[0]?.type).toBe('anthropic');
   });
 
   it('should create a valid Provider object', () => {

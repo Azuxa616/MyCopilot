@@ -178,4 +178,59 @@ describe('probeVisionByChat（判定 = 回答证明感知）', () => {
       /openai/,
     );
   });
+
+  it('supports native anthropic and gemini providers in probeVisionByChat', async () => {
+    // Anthropic native Messages API SSE
+    const antFetch = vi.fn().mockResolvedValue(
+      createSSEResponse([
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"teal"}}',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+      ]),
+    );
+    globalThis.fetch = antFetch as unknown as typeof fetch;
+
+    await expect(
+      probeVisionByChat(
+        createProvider({ type: 'anthropic', baseUrl: 'https://api.anthropic.com', apiKey: 'sk-ant-1' }),
+        'claude-sonnet-4-20250514',
+        { pickColor: () => FIXED_COLOR },
+      ),
+    ).resolves.toBe('yes');
+    const [antUrl, antInit] = antFetch.mock.calls[0] as [string, RequestInit];
+    expect(antUrl).toBe('https://api.anthropic.com/v1/messages');
+    const antBody = JSON.parse(String(antInit.body)) as {
+      messages: Array<{ content: Array<{ type: string; source?: { type: string; media_type: string } }> }>;
+    };
+    expect(antBody.messages[0]?.content.some((b) => b.type === 'image' && b.source?.type === 'base64')).toBe(true);
+
+    // Gemini native streamGenerateContent SSE
+    const gemFetch = vi.fn().mockResolvedValue(
+      createSSEResponse([
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"青色"}]},"finishReason":"STOP"}]}',
+      ]),
+    );
+    globalThis.fetch = gemFetch as unknown as typeof fetch;
+
+    await expect(
+      probeVisionByChat(
+        createProvider({
+          type: 'gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          apiKey: 'AIza-1',
+        }),
+        'gemini-2.5-flash',
+        { pickColor: () => FIXED_COLOR },
+      ),
+    ).resolves.toBe('yes');
+    const [gemUrl, gemInit] = gemFetch.mock.calls[0] as [string, RequestInit];
+    expect(gemUrl).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    );
+    const gemBody = JSON.parse(String(gemInit.body)) as {
+      contents: Array<{ parts: Array<{ inlineData?: { mimeType: string } }> }>;
+    };
+    expect(gemBody.contents[0]?.parts.some((p) => p.inlineData?.mimeType === 'image/png')).toBe(true);
+  });
 });

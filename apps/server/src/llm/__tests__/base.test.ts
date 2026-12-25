@@ -3,6 +3,8 @@ import { ProviderError } from '../base.js';
 import { getAdapter } from '../index.js';
 import { OpenAIAdapter } from '../openai.js';
 import { OllamaAdapter } from '../ollama.js';
+import { AnthropicAdapter } from '../anthropic.js';
+import { GeminiAdapter } from '../gemini.js';
 
 describe('ProviderError', () => {
   it('should store message, statusCode, and details', () => {
@@ -37,5 +39,17 @@ describe('getAdapter', () => {
     const adapter = getAdapter('ollama');
     expect(adapter).toBeInstanceOf(OllamaAdapter);
     expect(adapter.type).toBe('ollama');
+  });
+
+  it("returns AnthropicAdapter for 'anthropic'", () => {
+    const adapter = getAdapter('anthropic');
+    expect(adapter).toBeInstanceOf(AnthropicAdapter);
+    expect(adapter.type).toBe('anthropic');
+  });
+
+  it("returns GeminiAdapter for 'gemini'", () => {
+    const adapter = getAdapter('gemini');
+    expect(adapter).toBeInstanceOf(GeminiAdapter);
+    expect(adapter.type).toBe('gemini');
   });
 });

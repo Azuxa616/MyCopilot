@@ -324,4 +324,122 @@ describe('testProvider, fetchRemoteModels, and testModelChat', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('testProvider, fetchRemoteModels, and testModelChat support native anthropic and gemini with SSRF & 3xx protection', async () => {
+    // 1. Anthropic testProvider + fetchRemoteModels (/v1/models with x-api-key + anthropic-version)
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'claude-sonnet-4-20250514', display_name: 'Claude Sonnet 4', type: 'model' },
+            { id: 'claude-3-5-haiku-20241022', display_name: 'Claude 3.5 Haiku', type: 'model' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    const antTest = await testProvider('anthropic', 'https://api.anthropic.com', 'sk-ant-test');
+    expect(antTest.success).toBe(true);
+    expect(antTest.modelCount).toBe(2);
+    const [antUrl, antInit] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(antUrl).toBe('https://api.anthropic.com/v1/models');
+    expect((antInit.headers as Record<string, string>)['x-api-key']).toBe('sk-ant-test');
+    expect((antInit.headers as Record<string, string>)['anthropic-version']).toBe('2023-06-01');
+    expect(antInit.redirect).toBe('manual');
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'claude-sonnet-4-20250514', display_name: 'Claude Sonnet 4', type: 'model' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const antModels = await fetchRemoteModels('anthropic', 'https://api.anthropic.com', 'sk-ant-test', {
+      existingModelNames: new Set(['claude-sonnet-4-20250514']),
+    });
+    expect(antModels).toEqual([
+      {
+        id: 'claude-sonnet-4-20250514',
+        name: 'Claude Sonnet 4',
+        suggestedVision: 'yes',
+        alreadyAdded: true,
+      },
+    ]);
+
+    // 2. Gemini testProvider + fetchRemoteModels (/v1beta/models with x-goog-api-key, strips models/ prefix, skips non-generateContent)
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-2.5-flash',
+              displayName: 'Gemini 2.5 Flash',
+              supportedGenerationMethods: ['generateContent', 'countTokens'],
+            },
+            {
+              name: 'models/text-embedding-004',
+              displayName: 'Embedding',
+              supportedGenerationMethods: ['embedContent'],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    const gemModels = await fetchRemoteModels(
+      'gemini',
+      'https://generativelanguage.googleapis.com/v1beta',
+      'AIza-test-key',
+    );
+    expect(gemModels).toEqual([
+      {
+        id: 'gemini-2.5-flash',
+        name: 'Gemini 2.5 Flash',
+        suggestedVision: 'yes',
+      },
+    ]);
+    const [gemUrl, gemInit] = fetchSpy.mock.calls[2] as [string, RequestInit];
+    expect(gemUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(gemUrl).not.toContain('AIza-test-key');
+    expect((gemInit.headers as Record<string, string>)['x-goog-api-key']).toBe('AIza-test-key');
+
+    // 3. testModelChat on native Gemini provider
+    const gemSse = new ReadableStream({
+      start(c) {
+        c.enqueue(
+          new TextEncoder().encode(
+            'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}]}\n',
+          ),
+        );
+        c.close();
+      },
+    });
+    fetchSpy.mockResolvedValueOnce(
+      new Response(gemSse, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    );
+    const chatRes = await testModelChat(
+      makeProvider({
+        type: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        apiKey: 'AIza-test-key',
+      }),
+      'gemini-2.5-flash',
+    );
+    expect(chatRes.success).toBe(true);
+    expect(chatRes.replyPreview).toBe('OK');
+
+    // 4. 3xx redirect rejected for Anthropic/Gemini tester
+    fetchSpy.mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/' } }),
+    );
+    const redirRes = await testProvider('anthropic', 'https://api.anthropic.com', 'sk-ant-test');
+    expect(redirRes.success).toBe(false);
+    expect(redirRes.errorClass).toBe('network');
+    expect(redirRes.message).toMatch(/redirect/i);
+  });
 });

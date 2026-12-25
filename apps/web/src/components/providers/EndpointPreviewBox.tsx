@@ -19,6 +19,14 @@ const RULE_LABELS: Record<UrlResolutionRule, string> = {
   'openai-auto-chat-suffix': '已识别完整 /chat/completions 地址，模型列表自动推导 /models',
   'openai-auto-version-suffix': '已识别版本路径尾缀，直接拼接端点（免重复 /v1）',
   'openai-auto-append-v1': '未含版本路径，自动补全 /v1 标准前缀',
+  'anthropic-exact': 'Anthropic 精确路径模式：Messages 直连输入地址，模型列表拼接 /models',
+  'anthropic-exact-messages-suffix': 'Anthropic 精确路径模式：直连 /messages，模型列表推导 /models',
+  'anthropic-auto-messages-suffix': '已识别完整 /messages 地址，模型列表自动推导 /models',
+  'anthropic-auto-version-suffix': 'Anthropic 原生协议：已识别版本路径，直接拼接 /messages 与 /models',
+  'anthropic-auto-append-v1': 'Anthropic 原生协议：自动补全 /v1/messages 与 /v1/models',
+  'gemini-exact': 'Gemini 精确路径模式：直连输入地址（支持 {model} 占位符）',
+  'gemini-auto-version-suffix': 'Gemini 原生协议：已识别版本路径，自动拼接 generateContent 与 /models',
+  'gemini-auto-append-v1beta': 'Gemini 原生协议：自动补全 /v1beta 前缀与 streamGenerateContent?alt=sse',
 }
 
 export default function EndpointPreviewBox({

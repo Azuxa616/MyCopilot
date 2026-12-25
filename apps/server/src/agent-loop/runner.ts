@@ -357,7 +357,17 @@ export async function runAgentLoop(
           status === 'length_limited'
             ? appendStopNotice(iterationContent, 'length_limited', guard.config.maxSteps)
             : iterationContent;
-        updateMessage(userMessageId, { content: finalContent, status: 'sent' });
+        // 防护：无 toolCalls 且文本为空（含纯空白）的退化响应不持久化为可回放的 status='sent'，
+        // 避免后续回合被 assembler 回放进 Anthropic 等严格协议触发 400。
+        if (toolCalls.length === 0 && finalContent.trim().length === 0) {
+          updateMessage(userMessageId, {
+            content: '',
+            status: 'failed',
+            error: '模型返回空响应',
+          });
+        } else {
+          updateMessage(userMessageId, { content: finalContent, status: 'sent' });
+        }
         await safeEmit(onEvent, { type: 'agent_loop_end', endReason: status });
         return { status, content: finalContent, messages: addedMessages };
       }
@@ -366,7 +376,15 @@ export async function runAgentLoop(
       //    looping forever on a degenerate adapter response.
       //    （finish 缺失时无从查询路由表，按 end_turn 语义收尾。）
       if (toolCalls.length === 0) {
-        updateMessage(userMessageId, { content: iterationContent, status: 'sent' });
+        if (iterationContent.trim().length === 0) {
+          updateMessage(userMessageId, {
+            content: '',
+            status: 'failed',
+            error: '模型返回空响应',
+          });
+        } else {
+          updateMessage(userMessageId, { content: iterationContent, status: 'sent' });
+        }
         runState.transition('stop');
         await safeEmit(onEvent, { type: 'agent_loop_end', endReason: 'completed' });
         return { status: 'completed', content: iterationContent, messages: addedMessages };
