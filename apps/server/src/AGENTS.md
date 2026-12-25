@@ -1,6 +1,6 @@
 # SERVER SOURCE
 
-Hono 4 + better-sqlite3 backend with SSE streaming, serving the web build and proxying OpenAI-compatible LLM APIs.
+Hono 4 + better-sqlite3 backend with SSE streaming, serving the web build and proxying OpenAI-compatible, Ollama, Anthropic Messages and Gemini native LLM APIs.
 
 ## STRUCTURE
 ```
@@ -8,12 +8,14 @@ src/
 ├── index.ts        # Hono app entry, route mounting, static serve, graceful shutdown
 ├── config.ts       # Env-based config (PORT, AUTH_TOKEN, DB_PATH, defaults)
 ├── db/             # SQLite init (schema.sql baseline) + migrations
-├── migration/      # SQL migrations (sql/0001..0010) + runner.ts, run on boot
+├── migration/      # SQL migrations (sql/0001..0012) + runner.ts, run on boot; manages
+│                   #   `-- @pragma: disable_foreign_keys` for table rebuilds + FK integrity checks
 ├── repo/           # Data access layer, one module per entity
 ├── routes/         # Hono REST handlers: health, auth, assets, debug, jobs, mcps,
 │                   #   messages, models, plugins, providers, sessions, settings, skills, tools
 ├── middleware/     # tokenAuth, CORS, logger, error
-├── llm/            # OpenAI-compatible clients (openai.ts, ollama.ts, base, tester)
+├── llm/            # openai.ts, ollama.ts, anthropic.ts, gemini.ts, base.ts, index.ts,
+│                   #   tester.ts, ssrf.ts
 ├── streaming/      # SSE lifecycle, agent-event bridge, attach, registry, stop, sse-protocol
 ├── agent-loop/     # Multi-turn agent loop: runner, summarize, types, run-state,
 │                   #   stop-router, loop-guard
@@ -38,7 +40,7 @@ src/
 | Query/mutate data | `repo/<entity>.ts` | `base.ts` holds shared SQL helpers |
 | Change the agent loop | `agent-loop/runner.ts` | Types in `types.ts`, summarize helpers in `summarize.ts`; stop routing in `stop-router.ts` |
 | Add a builtin tool | `tools/builtins/` | Register in `tools/builtins/index.ts` |
-| Wire a new LLM provider | `llm/` | Keep OpenAI-compatible request shape |
+| Wire a new LLM provider | `llm/` | Register via `getAdapter` in `llm/index.ts`; send outbound requests through `safeProviderFetch` |
 | Tweak request pipeline | `index.ts` middleware order | CORS → logger → onError → tokenAuth(/api/*) |
 | Edit SSE behavior | `streaming/lifecycle.ts` | Per-event bridge lives in `streaming/agent-event.ts` |
 | Assemble prompts | `prompt/assembler.ts` | `assembleMessagesV2` only (v1 retired); budget/truncation degrade chain inside |
@@ -60,4 +62,4 @@ src/
 - Don't log `AUTH_TOKEN`, request bodies with keys, or full LLM payloads.
 - Don't swallow errors in `attachment/`. Return them in the result struct.
 - Don't use standard Vite patterns here. This is a Hono server, build via `tsup`/server tooling.
-- Don't add a new LLM SDK when the OpenAI-compatible client already covers it.
+- For existing protocols, reuse the native HTTP adapters in `llm/`, `base.ts` and `safeProviderFetch`; don't add a duplicate third-party LLM SDK.

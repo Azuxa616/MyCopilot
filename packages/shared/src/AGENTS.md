@@ -23,6 +23,7 @@ src/
 ├── run.ts          # Run lifecycle, LoopGuardConfig/defaults and RunContext
 ├── question-card.ts # ask_user question/answer types and limits
 ├── plugin.ts       # Plugin manifest, lifecycle, permissions and budget defaults
+├── visual.ts       # Inline visual asset limits and render/read tool contracts
 ├── auth.ts         # Auth role and current-user response types
 └── __tests__/      # Vitest specs — one per source module
 ```

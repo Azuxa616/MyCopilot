@@ -32,7 +32,7 @@ MyCopilot/
 | DB schema | `apps/server/src/db/schema.sql` | Baseline; incremental changes in `apps/server/src/migration/sql/` run by `migration/runner.ts` |
 | Agent loop | `apps/server/src/agent-loop/` | `runner.ts` (main loop), `summarize.ts`, `types.ts`, `run-state.ts`, `stop-router.ts`, `loop-guard.ts` |
 | Tool system | `apps/server/src/tools/` | Registry, executor, confirmation + `builtins/` |
-| LLM integration | `apps/server/src/llm/` | OpenAI-compatible API clients (openai/ollama) |
+| LLM integration | `apps/server/src/llm/` | OpenAI-compatible, Ollama, Anthropic Messages and Gemini native adapters (`index.ts` / `base.ts` / `tester.ts`) |
 | MCP integration | `apps/server/src/mcp/` | Server manager, transports, sync |
 | Plugin system | `apps/server/src/plugin/` | Loader, store, validate, capabilities |
 | Skill system | `apps/server/src/skills/` | Scanner, parser, sync, GitHub/zip import |
@@ -108,5 +108,5 @@ pnpm --filter server dev  # Server dev only
 - Web proxies `/api` → `localhost:3000` in dev mode
 - Database: SQLite stored in `apps/server/data/` (gitignored)
 - Auth: Simple token-based (`AUTH_TOKEN` env var)
-- LLM: Supports any OpenAI-compatible API (configurable per provider)
+- LLM: Supports OpenAI-compatible, Ollama, Anthropic native and Gemini native protocols (configurable per provider)
 - No CI/CD pipeline configured

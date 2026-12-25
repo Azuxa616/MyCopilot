@@ -14,6 +14,15 @@ components/
 ├── MarkdownRenderer/    # Markdown + code highlighting
 ├── QuestionCard/        # Structured ask-user card (+ parse.ts)
 ├── PluginCardHost/      # Renders <pluginId>:card fenced blocks (+ parse.ts)
+├── providers/           # Provider workbench and configuration modals
+│   ├── ProviderWorkbench.tsx      # Provider/model management workbench
+│   ├── PresetPickerModal.tsx      # Provider preset picker
+│   ├── FetchModelsModal.tsx       # Remote model fetch and batch import
+│   ├── ConfigImportExportModal.tsx # Provider JSON import/export (redacted by default)
+│   ├── ConfirmModal.tsx           # Provider action confirmation
+│   ├── EndpointPreviewBox.tsx     # Resolved provider endpoint preview
+│   ├── ExtraHeadersEditor.tsx     # Custom request header editor
+│   └── extraHeadersUtils.ts       # Header row/record conversion helpers
 ├── common/              # Shared building blocks
 │   ├── Alert/           # Alert system (alertUtils, index)
 │   ├── AgentTimeline.tsx  # Reasoning/lead/tool timeline in assistant bubbles
