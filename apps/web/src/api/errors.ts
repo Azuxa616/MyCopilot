@@ -137,6 +137,56 @@ export class StreamError extends ApiError {
 
 // ===== 错误工具函数 =====
 
+/** 访问凭证缺失或无效时的统一中文引导文案（Issue #31） */
+export const NO_AUTH_TOKEN_MESSAGE = '访问凭证缺失或无效，请前往「通用设置」重新填写 AUTH_TOKEN';
+
+const NO_AUTH_TOKEN_PATTERN = /\bno auth token\b/i;
+
+/**
+ * 判断错误是否属于 401 / 缺失访问凭证错误（如 `BusinessError('No auth token', 401, ...)` 或 HTTP 401）
+ */
+export function isAuthTokenMissingError(error: unknown): boolean {
+  if (error instanceof BusinessError) {
+    return (
+      error.code === 401 ||
+      NO_AUTH_TOKEN_PATTERN.test(error.businessMessage) ||
+      NO_AUTH_TOKEN_PATTERN.test(error.message)
+    );
+  }
+
+  if (error instanceof HttpError) {
+    if (error.status === 401) return true;
+    if (NO_AUTH_TOKEN_PATTERN.test(error.message)) return true;
+    if (typeof error.responseBody === 'string' && NO_AUTH_TOKEN_PATTERN.test(error.responseBody)) {
+      return true;
+    }
+    if (
+      typeof error.responseBody === 'object' &&
+      error.responseBody !== null &&
+      'msg' in error.responseBody &&
+      typeof error.responseBody.msg === 'string' &&
+      NO_AUTH_TOKEN_PATTERN.test(error.responseBody.msg)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  if (error instanceof ApiError) {
+    return error.code === 401 || NO_AUTH_TOKEN_PATTERN.test(error.message);
+  }
+
+  if (error instanceof Error) {
+    return NO_AUTH_TOKEN_PATTERN.test(error.message);
+  }
+
+  if (typeof error === 'string') {
+    return NO_AUTH_TOKEN_PATTERN.test(error);
+  }
+
+  return false;
+}
+
 /**
  * 判断是否为 API 错误
  * 
@@ -156,6 +206,10 @@ export function isApiError(error: unknown): error is ApiError {
  * @returns 用户友好的错误消息
  */
 export function getErrorMessage(error: unknown): string {
+  if (isAuthTokenMissingError(error)) {
+    return NO_AUTH_TOKEN_MESSAGE;
+  }
+
   if (isApiError(error)) {
     // 业务错误直接返回业务消息
     if (error instanceof BusinessError) {

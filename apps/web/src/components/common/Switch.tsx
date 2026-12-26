@@ -1,53 +1,71 @@
-// Switch - 开关组件
-// 用于切换布尔值的开关控件，支持无障碍 role="switch"、禁用态与点击事件控制
+// Switch - 全站唯一标准开关组件（DESIGN.md §4）
+// 支持 role="switch"、aria-checked、focus-visible 与向后兼容 props
 
 import type { MouseEvent } from 'react'
 
 export interface SwitchProps {
-  value: boolean
+  /** 当前开关状态（推荐；同时向后兼容 `checked` 别名） */
+  value?: boolean
+  /** `value` 的兼容别名 */
+  checked?: boolean
+  /** 状态变更回调（推荐；同时向后兼容 `onChange` 别名） */
   onValueChange?: (value: boolean) => void
+  /** `onValueChange` 的兼容别名 */
+  onChange?: (value: boolean) => void
   disabled?: boolean
   ariaLabel?: string
   stopPropagation?: boolean
+  /** 激活态语义色：默认 primary（也可传 success 兼容既有调用方） */
   tone?: 'success' | 'primary'
+  className?: string
 }
 
-export default function Switch({
+export function Switch({
   value,
+  checked,
   onValueChange,
+  onChange,
   disabled = false,
   ariaLabel,
   stopPropagation = false,
-  tone = 'success',
+  tone = 'primary',
+  className = '',
 }: SwitchProps) {
+  const isChecked = value ?? checked ?? false
+
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
     if (stopPropagation) {
       e.stopPropagation()
     }
     if (disabled) return
-    onValueChange?.(!value)
+    const next = !isChecked
+    onValueChange?.(next)
+    onChange?.(next)
   }
 
-  const activeBg = tone === 'primary' ? 'bg-primary-500' : 'bg-success'
+  const activeBg = tone === 'success' ? 'bg-success-500' : 'bg-primary-500'
 
   return (
     <button
       type="button"
       role="switch"
-      aria-checked={value}
+      aria-checked={isChecked}
       aria-label={ariaLabel}
       disabled={disabled}
-      title={value ? '开启' : '关闭'}
+      title={isChecked ? '开启' : '关闭'}
       onClick={handleClick}
-      className={`w-10 h-5.5 rounded-full relative shrink-0 transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed ${
-        value ? activeBg : 'bg-border-dark'
-      }`}
+      className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:cursor-not-allowed disabled:opacity-50 ${
+        isChecked ? activeBg : 'bg-border-strong'
+      } ${className}`}
     >
-      <div
-        className={`w-4.5 h-4.5 bg-bg-elevated rounded-full absolute top-0.5 transition-transform duration-200 shadow-sm ${
-          value ? 'translate-x-5' : 'translate-x-0.5'
+      <span
+        aria-hidden="true"
+        className={`block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+          isChecked ? 'translate-x-4' : 'translate-x-0'
         }`}
       />
     </button>
   )
 }
+
+export default Switch
