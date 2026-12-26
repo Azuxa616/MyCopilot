@@ -1,8 +1,36 @@
-// Modal - 模态框组件
-// 提供受控/非受控模式，支持ESC关闭、遮罩层关闭等功能
+// Modal - 模态框原语（DESIGN.md §4）
+// 支持受控/非受控模式、ARIA 对话框语义、Focus Trap（Tab/Shift+Tab 循环）、Esc 关闭与关闭后焦点归还
 
-import { useState, useEffect, useCallback, type ReactNode } from 'react'
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useId,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import IconClose from '../../assets/icon/close.svg?react'
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+  '[contenteditable="true"]',
+].join(', ')
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const candidates = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+  return candidates.filter((el) => {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false
+    const style = window.getComputedStyle(el)
+    return style.display !== 'none' && style.visibility !== 'hidden'
+  })
+}
 
 export interface ModalProps {
   /** 是否可见（受控模式） */
@@ -11,26 +39,35 @@ export interface ModalProps {
   onOpenChange?: (open: boolean) => void
   /** 模态框标题 */
   title?: ReactNode
+  /** 无标题时的无障碍标签 */
+  ariaLabel?: string
+  /** 关联描述元素 ID */
+  ariaDescribedBy?: string
+  /** 打开时优先聚焦的元素引用 */
+  initialFocusRef?: RefObject<HTMLElement | null>
   /** 模态框内容 */
   children: ReactNode
   /** 是否显示关闭按钮 */
   showClose?: boolean
   /** 点击遮罩层是否关闭 */
   maskClosable?: boolean
-  /** 自定义类名 */
+  /** 自定义外层容器类名 */
   className?: string
-  /** 自定义内容类名 */
+  /** 自定义对话框面板类名 */
   contentClassName?: string
   /** 自定义遮罩类名 */
   maskClassName?: string
-  /** 宽度 */
+  /** 桌面端宽度（移动端自动限宽为 calc(100vw - 24px)） */
   width?: string | number
 }
 
-export default function Modal({
+export function Modal({
   open: controlledOpen,
   onOpenChange,
   title,
+  ariaLabel,
+  ariaDescribedBy,
+  initialFocusRef,
   children,
   showClose = true,
   maskClosable = true,
@@ -40,40 +77,106 @@ export default function Modal({
   width = '520px',
 }: ModalProps) {
   const [internalOpen, setInternalOpen] = useState(false)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
 
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
 
-  const setOpen = useCallback((newOpen: boolean) => {
-    if (!isControlled) {
-      setInternalOpen(newOpen)
-    }
-    onOpenChange?.(newOpen)
-  }, [isControlled, onOpenChange])
+  const setOpen = useCallback(
+    (newOpen: boolean) => {
+      if (!isControlled) {
+        setInternalOpen(newOpen)
+      }
+      onOpenChange?.(newOpen)
+    },
+    [isControlled, onOpenChange],
+  )
 
-  // ESC 键关闭
+  // Focus 管理：打开时记录触发元素并聚焦弹窗内部；关闭或卸载时将焦点归还触发元素
   useEffect(() => {
     if (!open) return
 
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
+    const previousActive =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const dialogEl = dialogRef.current
+
+    if (dialogEl) {
+      const explicitTarget = initialFocusRef?.current
+      if (explicitTarget && dialogEl.contains(explicitTarget)) {
+        explicitTarget.focus()
+      } else {
+        const autoFocusTarget = dialogEl.querySelector<HTMLElement>('[autofocus]')
+        if (autoFocusTarget) {
+          autoFocusTarget.focus()
+        } else {
+          const focusables = getFocusableElements(dialogEl)
+          if (focusables.length > 0) {
+            focusables[0].focus()
+          } else {
+            dialogEl.focus()
+          }
+        }
       }
     }
 
-    document.addEventListener('keydown', handleEscape)
-    return () => document.removeEventListener('keydown', handleEscape)
+    return () => {
+      if (previousActive && previousActive.isConnected) {
+        previousActive.focus()
+      }
+    }
+  }, [open, initialFocusRef])
+
+  // 键盘事件：Esc 关闭 + Tab / Shift+Tab 焦点陷阱循环
+  useEffect(() => {
+    if (!open) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setOpen(false)
+        return
+      }
+
+      if (event.key !== 'Tab') return
+      const dialogEl = dialogRef.current
+      if (!dialogEl) return
+
+      const focusables = getFocusableElements(dialogEl)
+      if (focusables.length === 0) {
+        event.preventDefault()
+        dialogEl.focus()
+        return
+      }
+
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+
+      if (event.shiftKey) {
+        if (!active || active === first || active === dialogEl || !dialogEl.contains(active)) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else {
+        if (!active || active === last || !dialogEl.contains(active)) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
   }, [open, setOpen])
 
   // 阻止 body 滚动
   useEffect(() => {
-    if (open) {
-      document.body.style.overflow = 'hidden'
-    } else {
-      document.body.style.overflow = ''
-    }
+    if (!open) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     return () => {
-      document.body.style.overflow = ''
+      document.body.style.overflow = prevOverflow
     }
   }, [open])
 
@@ -90,44 +193,51 @@ export default function Modal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center ${className}`}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 ${className}`}
       onClick={handleMaskClick}
     >
       {/* 遮罩层 */}
       <div
-        className={`absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity duration-200 ${
-          open ? 'opacity-100' : 'opacity-0'
-        } ${maskClassName}`}
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 bg-[var(--color-backdrop)] backdrop-blur-[2px] transition-opacity duration-150 ${maskClassName}`}
       />
 
-      {/* 模态框内容 - 使用内联样式支持动态宽度 */}
+      {/* 对话框面板：桌面按 width 渲染，移动端限宽 calc(100vw - 24px) */}
       <div
-        className={`relative z-10 bg-bg-elevated border border-border-base rounded-lg shadow-xl transition-all duration-200 w-auto max-w-[calc(100vw-2rem)] max-h-[90dvh] ${
-          open ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
-        } ${contentClassName}`}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-label={!title ? ariaLabel ?? '对话框' : undefined}
+        aria-describedby={ariaDescribedBy}
+        tabIndex={-1}
+        className={`relative z-10 w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] max-h-[90dvh] rounded-xl border border-border-base bg-bg-canvas text-text-primary shadow-lg transition-all duration-150 focus:outline-none ${contentClassName}`}
         style={{ width: widthValue }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
         {(title || showClose) && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-border-base">
+          <div className="flex items-center justify-between gap-3 border-b border-border-light px-5 py-4 sm:px-6">
             {title && (
-              <h3 className="text-lg font-semibold text-text-primary">{title}</h3>
+              <h3 id={titleId} className="text-base font-semibold leading-6 text-text-primary">
+                {title}
+              </h3>
             )}
             {showClose && (
               <button
+                type="button"
                 onClick={() => setOpen(false)}
-                className="ml-auto text-text-secondary hover:text-text-primary transition-colors p-1 rounded hover:bg-bg-hover"
+                className="ml-auto inline-flex min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40"
                 aria-label="关闭"
               >
-                <IconClose className="w-5 h-5" />
+                <IconClose className="w-4 h-4" />
               </button>
             )}
           </div>
         )}
 
         {/* 内容区域 */}
-        <div className="px-4 py-4 md:px-6 overflow-y-auto max-h-[calc(90dvh-80px)] safe-bottom">
+        <div className="overflow-y-auto px-4 py-4 sm:px-6 max-h-[calc(90dvh-76px)] safe-bottom">
           {children}
         </div>
       </div>
@@ -135,3 +245,4 @@ export default function Modal({
   )
 }
 
+export default Modal

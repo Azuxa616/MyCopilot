@@ -26,6 +26,8 @@ export {
 
 // Error utilities
 export {
+    NO_AUTH_TOKEN_MESSAGE,
+    isAuthTokenMissingError,
     isApiError,
     getErrorMessage,
     getErrorCode,

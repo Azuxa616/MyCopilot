@@ -1,63 +1,140 @@
 @import "tailwindcss";
 
-/* Tailwind CSS v4 主题定义 */
+/* 基于 [data-theme="dark"] 驱动 Tailwind v4 dark 变体 */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Tailwind CSS v4 语义设计令牌（方案 A：暖纸温润工作台风） */
 @theme {
-  /* 主色调 - 温和的蓝色系 */
-  --color-primary-50: #E8F2F8;
-  --color-primary-100: #D1E5F1;
-  --color-primary-200: #A3CBE3;
-  --color-primary-300: #75B1D5;
-  --color-primary-400: #5B9BD5;
-  --color-primary-500: #4A90E2;
-  --color-primary-600: #3A7BC8;
-  --color-primary-700: #2E66A3;
-  --color-primary-800: #22517E;
-  --color-primary-900: #163C59;
-  --color-primary-950: #0B1F2D;
+  /* 字体族 */
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* 背景色 */
+  /* 圆角阶梯（DESIGN.md §3.2） */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* 阴影层级（DESIGN.md §3.2） */
+  --shadow-sm: 0 1px 2px rgba(31, 45, 61, 0.05);
+  --shadow-md: 0 8px 24px rgba(31, 45, 61, 0.08), 0 1px 3px rgba(31, 45, 61, 0.05);
+  --shadow-lg: 0 20px 48px rgba(31, 45, 61, 0.14), 0 2px 8px rgba(31, 45, 61, 0.06);
+
+  /* 表面色（Light 默认） */
+  --color-bg-canvas: #FFFFFF;
   --color-bg-primary: #FAF9F6;
-  --color-bg-secondary: #F5F5F0;
-  --color-bg-tertiary: #EFEFEA;
+  --color-bg-secondary: #F4F3EE;
+  --color-bg-tertiary: #ECEAE3;
+  --color-bg-hover: #E6E4DC;
+  /* 既有别名：映射到画布表面 */
   --color-bg-elevated: #FFFFFF;
-  --color-bg-hover: #E5E5DE;
 
-  /* 文字颜色 */
-  --color-text-primary: #2C3E50;
-  --color-text-secondary: #5A6C7D;
-  --color-text-tertiary: #8B9AAB;
-  --color-text-disabled: #BDC3C7;
+  /* 文字色（WCAG AA+） */
+  --color-text-primary: #1F2D3D;
+  --color-text-secondary: #4E6070;
+  --color-text-tertiary: #6B7C8D;
+  --color-text-disabled: #9AA7B4;
   --color-text-inverse: #FFFFFF;
 
-  /* 边框颜色 */
-  --color-border-light: #E5E5E5;
-  --color-border-base: #D5D5D0;
-  --color-border-dark: #C5C5C0;
+  /* 边框色 */
+  --color-border-light: #E8E6DF;
+  --color-border-base: #D7D4CB;
+  --color-border-strong: #BFBBB0;
+  /* 既有别名：映射到 border-strong */
+  --color-border-dark: #BFBBB0;
 
-  /* 功能色 */
-  --color-success: #52C41A;
-  --color-success-light: #B7EB8F;
-  --color-success-dark: #389E0D;
-  --color-warning: #FAAD14;
-  --color-warning-light: #FFE58F;
-  --color-warning-dark: #D48806;
-  --color-error: #FF4D4F;
-  --color-error-light: #FFCCC7;
-  --color-error-dark: #CF1322;
-  --color-info: #4A90E2;
-  --color-info-light: #BAE7FF;
-  --color-info-dark: #096DD9;
+  /* 遮罩背景 */
+  --color-backdrop: rgba(18, 24, 32, 0.36);
+
+  /* 品牌主色（温和钢蓝 50–950） */
+  --color-primary-50: #EAF2FA;
+  --color-primary-100: #D4E4F5;
+  --color-primary-200: #B7D4EE;
+  --color-primary-300: #8AB8E2;
+  --color-primary-400: #5B94CC;
+  --color-primary-500: #2F6FB3;
+  --color-primary-600: #265D99;
+  --color-primary-700: #1E4B7D;
+  --color-primary-800: #173A61;
+  --color-primary-900: #102A46;
+  --color-primary-950: #0A1B2E;
+
+  /* 成功语义色（50–700 + 既有别名） */
+  --color-success-50: #EFF9EC;
+  --color-success-100: #D9F0D4;
+  --color-success-200: #BCE2B4;
+  --color-success-300: #93D087;
+  --color-success-400: #66B956;
+  --color-success-500: #3F9F2F;
+  --color-success-600: #338525;
+  --color-success-700: #286F1B;
+  --color-success: #3F9F2F;
+  --color-success-light: #BCE2B4;
+  --color-success-dark: #286F1B;
+
+  /* 警告语义色（50–700 + 既有别名） */
+  --color-warning-50: #FFF8E6;
+  --color-warning-100: #FCECC2;
+  --color-warning-200: #F4D890;
+  --color-warning-300: #E8BF58;
+  --color-warning-400: #D9A526;
+  --color-warning-500: #C78A00;
+  --color-warning-600: #A87300;
+  --color-warning-700: #8A5E00;
+  --color-warning: #C78A00;
+  --color-warning-light: #F4D890;
+  --color-warning-dark: #8A5E00;
+
+  /* 错误语义色（50–700 + 既有别名，修复全站 23 处未定义 error-* 类） */
+  --color-error-50: #FEF0F0;
+  --color-error-100: #FCD9D9;
+  --color-error-200: #F5B8B8;
+  --color-error-300: #EB8E8E;
+  --color-error-400: #E16363;
+  --color-error-500: #D63939;
+  --color-error-600: #BA2C2C;
+  --color-error-700: #9E2222;
+  --color-error: #D63939;
+  --color-error-light: #F5B8B8;
+  --color-error-dark: #9E2222;
+
+  /* 信息语义色（50–700 + 既有别名） */
+  --color-info-50: #EEF6FC;
+  --color-info-100: #D7E9F7;
+  --color-info-200: #BAD8F0;
+  --color-info-300: #8ABCE4;
+  --color-info-400: #5B96CC;
+  --color-info-500: #2F6FB3;
+  --color-info-600: #265E9B;
+  --color-info-700: #1E4F85;
+  --color-info: #2F6FB3;
+  --color-info-light: #BAD8F0;
+  --color-info-dark: #1E4F85;
 }
 
-/* 全局基础样式 */
+/* 统一层级与动效变量（Light 根级） */
 :root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-header: 20;
+  --z-drawer: 30;
+  --z-popover: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+
+  --duration-fast: 150ms;
+  --duration-base: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --transition-fast: var(--duration-fast) var(--ease-standard);
+  --transition-base: var(--duration-base) var(--ease-standard);
+
+  font-family: var(--font-sans);
   line-height: 1.6;
   font-weight: 400;
 
   color-scheme: light;
-  color: #2C3E50;
-  background-color: #FAF9F6;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-primary);
 
   font-synthesis: style;
   text-rendering: optimizeLegibility;
@@ -65,13 +142,117 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* 全局样式 */
+/* 暗色主题语义令牌（方案 A：深蓝石板） */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 表面色 */
+  --color-bg-canvas: #161B22;
+  --color-bg-primary: #0F141B;
+  --color-bg-secondary: #121820;
+  --color-bg-tertiary: #1E2631;
+  --color-bg-hover: #26303E;
+  --color-bg-elevated: #161B22;
+
+  /* 文字色 */
+  --color-text-primary: #E6EDF3;
+  --color-text-secondary: #9FB0C2;
+  --color-text-tertiary: #76879A;
+  --color-text-disabled: #536273;
+  --color-text-inverse: #0F141B;
+
+  /* 边框色 */
+  --color-border-light: #212A36;
+  --color-border-base: #2D3746;
+  --color-border-strong: #415064;
+  --color-border-dark: #415064;
+
+  /* 遮罩与阴影 */
+  --color-backdrop: rgba(0, 0, 0, 0.62);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+
+  /* 品牌主色 */
+  --color-primary-50: rgba(91, 155, 213, 0.14);
+  --color-primary-100: rgba(91, 155, 213, 0.24);
+  --color-primary-200: rgba(91, 155, 213, 0.38);
+  --color-primary-300: #4A84BC;
+  --color-primary-400: #5290C9;
+  --color-primary-500: #5B9BD5;
+  --color-primary-600: #72ABE0;
+  --color-primary-700: #9AC5EC;
+  --color-primary-800: #C0DBF4;
+  --color-primary-900: #DDECF9;
+  --color-primary-950: #F0F6FC;
+
+  /* 成功语义色 */
+  --color-success-50: rgba(63, 159, 47, 0.16);
+  --color-success-100: rgba(86, 194, 69, 0.24);
+  --color-success-200: rgba(86, 194, 69, 0.34);
+  --color-success-300: #3F9A31;
+  --color-success-400: #4AAE3B;
+  --color-success-500: #56C245;
+  --color-success-600: #70D160;
+  --color-success-700: #8CE07C;
+  --color-success: #56C245;
+  --color-success-light: rgba(86, 194, 69, 0.34);
+  --color-success-dark: #8CE07C;
+
+  /* 警告语义色 */
+  --color-warning-50: rgba(217, 155, 24, 0.16);
+  --color-warning-100: rgba(230, 179, 62, 0.24);
+  --color-warning-200: rgba(230, 179, 62, 0.34);
+  --color-warning-300: #BE8E22;
+  --color-warning-400: #D2A030;
+  --color-warning-500: #E6B33E;
+  --color-warning-600: #EEC35C;
+  --color-warning-700: #F5D27B;
+  --color-warning: #E6B33E;
+  --color-warning-light: rgba(230, 179, 62, 0.34);
+  --color-warning-dark: #F5D27B;
+
+  /* 错误语义色 */
+  --color-error-50: rgba(214, 57, 57, 0.16);
+  --color-error-100: rgba(239, 107, 107, 0.24);
+  --color-error-200: rgba(239, 107, 107, 0.34);
+  --color-error-300: #C84D4D;
+  --color-error-400: #DC5C5C;
+  --color-error-500: #EF6B6B;
+  --color-error-600: #F38888;
+  --color-error-700: #F6A5A5;
+  --color-error: #EF6B6B;
+  --color-error-light: rgba(239, 107, 107, 0.34);
+  --color-error-dark: #F6A5A5;
+
+  /* 信息语义色 */
+  --color-info-50: rgba(91, 155, 213, 0.16);
+  --color-info-100: rgba(110, 168, 222, 0.24);
+  --color-info-200: rgba(110, 168, 222, 0.34);
+  --color-info-300: #4C87BF;
+  --color-info-400: #5D97CF;
+  --color-info-500: #6EA8DE;
+  --color-info-600: #8ABAE8;
+  --color-info-700: #A7CDF2;
+  --color-info: #6EA8DE;
+  --color-info-light: rgba(110, 168, 222, 0.34);
+  --color-info-dark: #A7CDF2;
+}
+
+/* 全局基础样式 */
 body {
   margin: 0;
   min-width: 0;
   min-height: 100dvh;
-  background-color: #FAF9F6;
-  color: #2C3E50;
+  background-color: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--font-mono);
 }
 
 /* 应用外壳：以动态视口高度铺满屏幕，替代 h-screen（手机浏览器地址栏收起/展开时 100vh 不准） */
@@ -109,37 +290,17 @@ a {
   font-weight: 500;
   color: var(--color-primary-600);
   text-decoration: inherit;
-  transition: color 0.2s ease;
+  transition: color var(--transition-fast);
 }
+
 a:hover {
   color: var(--color-primary-700);
 }
 
-/* 
-h1, h2, h3, h4, h5, h6 {
-  color: var(--color-text-primary);
-  font-weight: 600;
-  line-height: 1.2;
-} */
-
-/* h1 {
-  font-size: 2.5em;
-} */
-
-/* 移除全局 button 样式，让 Tailwind 类完全控制按钮样式 */
-/* 如果需要在没有 Tailwind 类的情况下提供默认样式，可以使用以下代码： */
-
-button:not([class*="bg-"]):not([class*="rounded-"]):not([class*="p-"]):not([class*="px-"]):not([class*="py-"]) {
-  border-radius: 8px;
-  border: 1px solid var(--color-border-base);
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  background-color: var(--color-bg-elevated);
-  color: var(--color-text-primary);
-  cursor: pointer;
-  transition: all 0.2s ease;
+/* 统一键盘焦点环（替代旧 button:not([class*="bg-"]) 兜底规则） */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary-500) 40%, transparent);
 }
 
 /* 加载滑块动画 */
@@ -156,4 +317,18 @@ button:not([class*="bg-"]):not([class*="rounded-"]):not([class*="p-"]):not([clas
   animation: slide-loading 1.5s ease-in-out infinite;
 }
 
+/* 尊重系统减少动态效果偏好 */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

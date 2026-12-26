@@ -1,3 +1,5 @@
+> **收编说明**：本文档已由全站统一现代 UI 设计体系规范 [`docs/DESIGN.md`](./DESIGN.md)（Issue `#38` / `#42`）正式收编。涉及全站色彩 Token、Dark Mode、排版、通用原语及窄宽模型行折叠规则，请一律以 `docs/DESIGN.md` 为唯一事实源；本文档作为 Provider 配置工作台（PR `#24`）历史专项细则留档参考。
+
 # MyCopilot Provider 配置工作台升级 — L2 UI/UX 设计与交互规范（`DESIGN-provider-workbench.md`）
 
 > **状态**：**L2 正式冻结（FROZEN · 负责人已于 2026-12-17 在 Orca Item #37 `e378` 拍板定稿）**
