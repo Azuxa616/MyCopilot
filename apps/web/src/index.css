@@ -15,11 +15,6 @@
   --radius-lg: 12px;
   --radius-xl: 16px;
 
-  /* 阴影层级（DESIGN.md §3.2） */
-  --shadow-sm: 0 1px 2px rgba(31, 45, 61, 0.05);
-  --shadow-md: 0 8px 24px rgba(31, 45, 61, 0.08), 0 1px 3px rgba(31, 45, 61, 0.05);
-  --shadow-lg: 0 20px 48px rgba(31, 45, 61, 0.14), 0 2px 8px rgba(31, 45, 61, 0.06);
-
   /* 表面色（Light 默认） */
   --color-bg-canvas: #FFFFFF;
   --color-bg-primary: #FAF9F6;
@@ -32,7 +27,7 @@
   /* 文字色（WCAG AA+） */
   --color-text-primary: #1F2D3D;
   --color-text-secondary: #4E6070;
-  --color-text-tertiary: #6B7C8D;
+  --color-text-tertiary: #57687A;
   --color-text-disabled: #9AA7B4;
   --color-text-inverse: #FFFFFF;
 
@@ -112,8 +107,20 @@
   --color-info-dark: #1E4F85;
 }
 
-/* 统一层级与动效变量（Light 根级） */
+/* 动态主题阴影令牌：通过 @theme inline 引用运行时变量，确保 Dark Mode 下 shadow-sm/md/lg 实时切换 */
+@theme inline {
+  --shadow-sm: var(--elevation-shadow-sm);
+  --shadow-md: var(--elevation-shadow-md);
+  --shadow-lg: var(--elevation-shadow-lg);
+}
+
+/* 统一层级、阴影、焦点环与动效变量（Light 根级） */
 :root {
+  --elevation-shadow-sm: 0 1px 2px rgba(31, 45, 61, 0.05);
+  --elevation-shadow-md: 0 8px 24px rgba(31, 45, 61, 0.08), 0 1px 3px rgba(31, 45, 61, 0.05);
+  --elevation-shadow-lg: 0 20px 48px rgba(31, 45, 61, 0.14), 0 2px 8px rgba(31, 45, 61, 0.06);
+  --color-focus-ring: #2F6FB3;
+
   --z-base: 0;
   --z-sticky: 10;
   --z-header: 20;
@@ -167,11 +174,12 @@
   --color-border-strong: #415064;
   --color-border-dark: #415064;
 
-  /* 遮罩与阴影 */
+  /* 遮罩、阴影与高对比度焦点环 */
   --color-backdrop: rgba(0, 0, 0, 0.62);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
-  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --elevation-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elevation-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --elevation-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --color-focus-ring: #5B9BD5;
 
   /* 品牌主色 */
   --color-primary-50: rgba(91, 155, 213, 0.14);
@@ -297,10 +305,12 @@ a:hover {
   color: var(--color-primary-700);
 }
 
-/* 统一键盘焦点环（替代旧 button:not([class*="bg-"]) 兜底规则） */
-:where(button, a, input, select, textarea, [tabindex]):focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary-500) 40%, transparent);
+/* 统一键盘焦点环（置于 @layer base，确保 @layer utilities 的 focus-visible:ring-* 可正常覆盖） */
+@layer base {
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
 }
 
 /* 加载滑块动画 */

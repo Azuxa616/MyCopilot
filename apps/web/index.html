@@ -17,9 +17,14 @@
         } catch (_err) {
           // 存储不可用时回退到 system 模式
         }
-        var prefersDark =
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var prefersDark = false;
+        try {
+          prefersDark =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches;
+        } catch (_err) {
+          // 受限环境下 matchMedia 不可用时默认使用浅色
+        }
         var resolved = mode === 'dark' || (mode === 'system' && prefersDark) ? 'dark' : 'light';
         document.documentElement.dataset.theme = resolved;
         document.documentElement.style.colorScheme = resolved;

@@ -137,8 +137,8 @@ export class StreamError extends ApiError {
 
 // ===== 错误工具函数 =====
 
-/** 未配置或失效访问凭证时的统一中文引导文案（Issue #31） */
-export const NO_AUTH_TOKEN_MESSAGE = '尚未配置访问凭证，请前往「通用设置」填写 AUTH_TOKEN';
+/** 访问凭证缺失或无效时的统一中文引导文案（Issue #31） */
+export const NO_AUTH_TOKEN_MESSAGE = '访问凭证缺失或无效，请前往「通用设置」重新填写 AUTH_TOKEN';
 
 const NO_AUTH_TOKEN_PATTERN = /\bno auth token\b/i;
 

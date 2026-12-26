@@ -26,7 +26,7 @@ describe('401 / No auth token error localization (#31)', () => {
     expect(getErrorCode(err)).toBe(401)
     expect(isAuthTokenMissingError(err)).toBe(true)
     expect(getErrorMessage(err)).toBe(NO_AUTH_TOKEN_MESSAGE)
-    expect(NO_AUTH_TOKEN_MESSAGE).toBe('尚未配置访问凭证，请前往「通用设置」填写 AUTH_TOKEN')
+    expect(NO_AUTH_TOKEN_MESSAGE).toBe('访问凭证缺失或无效，请前往「通用设置」重新填写 AUTH_TOKEN')
   })
 
   it('maps HttpError 401, ApiError 401, and plain No auth token errors to friendly Chinese message', () => {

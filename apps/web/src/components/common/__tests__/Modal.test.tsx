@@ -96,4 +96,91 @@ describe('Modal', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(trigger)
   })
+
+  it('stacked modals: single Escape closes only the topmost modal, second Escape closes the underlying modal', () => {
+    function StackedHarness() {
+      const [openA, setOpenA] = useState(true)
+      const [openB, setOpenB] = useState(false)
+      return (
+        <div>
+          <Modal open={openA} onOpenChange={setOpenA} title="底层弹窗 A">
+            <button type="button" onClick={() => setOpenB(true)}>
+              打开顶层 B
+            </button>
+          </Modal>
+          <Modal open={openB} onOpenChange={setOpenB} title="顶层弹窗 B">
+            <button type="button">B 内按钮</button>
+          </Modal>
+        </div>
+      )
+    }
+
+    render(<StackedHarness />)
+
+    fireEvent.click(screen.getByRole('button', { name: '打开顶层 B' }))
+    expect(screen.getByText('底层弹窗 A')).toBeTruthy()
+    expect(screen.getByText('顶层弹窗 B')).toBeTruthy()
+
+    // 第一次 Esc 仅关闭栈顶 B，底层 A 保持打开
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText('顶层弹窗 B')).toBeNull()
+    expect(screen.getByText('底层弹窗 A')).toBeTruthy()
+
+    // 第二次 Esc 关闭底层 A
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText('底层弹窗 A')).toBeNull()
+  })
+
+  it('stacked modals: non-LIFO close keeps body scroll locked until all modals close and restores initial overflow', () => {
+    document.body.style.overflow = 'auto'
+
+    function NonLifoHarness() {
+      const [openA, setOpenA] = useState(false)
+      const [openB, setOpenB] = useState(false)
+      return (
+        <div>
+          <button type="button" onClick={() => setOpenA(true)}>
+            开 A
+          </button>
+          <button type="button" onClick={() => setOpenB(true)}>
+            开 B
+          </button>
+          <button type="button" onClick={() => setOpenA(false)}>
+            关 A
+          </button>
+          <button type="button" onClick={() => setOpenB(false)}>
+            关 B
+          </button>
+          <Modal open={openA} onOpenChange={setOpenA} title="弹窗 A">
+            <p>A 内容</p>
+          </Modal>
+          <Modal open={openB} onOpenChange={setOpenB} title="弹窗 B">
+            <p>B 内容</p>
+          </Modal>
+        </div>
+      )
+    }
+
+    render(<NonLifoHarness />)
+
+    expect(document.body.style.overflow).toBe('auto')
+
+    // 先开 A 再开 B
+    fireEvent.click(screen.getByRole('button', { name: '开 A' }))
+    expect(document.body.style.overflow).toBe('hidden')
+
+    fireEvent.click(screen.getByRole('button', { name: '开 B' }))
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // 非 LIFO：先关 A，B 仍开着，body 必须维持 hidden
+    fireEvent.click(screen.getByRole('button', { name: '关 A' }))
+    expect(screen.queryByText('弹窗 A')).toBeNull()
+    expect(screen.getByText('弹窗 B')).toBeTruthy()
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // 再关 B，计数归零，精确恢复初始 overflow='auto'
+    fireEvent.click(screen.getByRole('button', { name: '关 B' }))
+    expect(screen.queryByText('弹窗 B')).toBeNull()
+    expect(document.body.style.overflow).toBe('auto')
+  })
 })

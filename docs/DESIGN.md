@@ -46,7 +46,7 @@
 | `--color-bg-hover` | `#E6E4DC` | `#26303E` | 列表/按钮悬停态 |
 | `--color-text-primary` | `#1F2D3D`（对比度 >13:1） | `#E6EDF3`（>13:1） | 标题、正文、模型名 |
 | `--color-text-secondary` | `#4E6070`（>6.1:1） | `#9FB0C2`（>7.1:1） | 副标题、描述、标签 |
-| `--color-text-tertiary` | `#6B7C8D`（≥4.5:1） | `#76879A`（≥4.6:1） | 占位符、辅助路径、时间戳 |
+| `--color-text-tertiary` | `#57687A`（≥4.5:1） | `#76879A`（≥4.6:1） | 占位符、辅助路径、时间戳 |
 | `--color-border-light` | `#E8E6DF` | `#212A36` | 列表分割线、卡片内分隔 |
 | `--color-border-base` | `#D7D4CB` | `#2D3746` | 卡片外框、输入框边框 |
 | `--color-border-strong` | `#BFBBB0` | `#415064` | 悬停边框、虚线空态框 |

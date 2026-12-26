@@ -1,5 +1,5 @@
 // Modal - 模态框原语（DESIGN.md §4）
-// 支持受控/非受控模式、ARIA 对话框语义、Focus Trap（Tab/Shift+Tab 循环）、Esc 关闭与关闭后焦点归还
+// 支持受控/非受控模式、ARIA 对话框语义、叠层栈顶隔离、引用计数滚动锁、Focus Trap（Tab/Shift+Tab 循环）、Esc 关闭与关闭后焦点归还
 
 import {
   useState,
@@ -21,6 +21,50 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
   '[contenteditable="true"]',
 ].join(', ')
+
+/** 模块级打开栈：保证叠层 Modal 仅栈顶响应 Esc 与 Focus Trap */
+const openModalStack: string[] = []
+
+/** 模块级 body 滚动锁引用计数：防止叠层/非 LIFO 关闭导致 overflow 锁定残留 */
+let scrollLockCount = 0
+let initialBodyOverflow: string | null = null
+
+function pushOpenModal(id: string): void {
+  const existingIndex = openModalStack.indexOf(id)
+  if (existingIndex !== -1) {
+    openModalStack.splice(existingIndex, 1)
+  }
+  openModalStack.push(id)
+}
+
+function removeOpenModal(id: string): boolean {
+  const index = openModalStack.indexOf(id)
+  if (index === -1) return false
+  const wasTopmost = index === openModalStack.length - 1
+  openModalStack.splice(index, 1)
+  return wasTopmost
+}
+
+function isTopmostModal(id: string): boolean {
+  return openModalStack.length > 0 && openModalStack[openModalStack.length - 1] === id
+}
+
+function acquireBodyScrollLock(): void {
+  if (scrollLockCount === 0) {
+    initialBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
+  scrollLockCount += 1
+}
+
+function releaseBodyScrollLock(): void {
+  if (scrollLockCount === 0) return
+  scrollLockCount -= 1
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = initialBodyOverflow ?? ''
+    initialBodyOverflow = null
+  }
+}
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const candidates = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
@@ -78,6 +122,7 @@ export function Modal({
 }: ModalProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
+  const modalId = useId()
   const titleId = useId()
 
   const isControlled = controlledOpen !== undefined
@@ -93,14 +138,16 @@ export function Modal({
     [isControlled, onOpenChange],
   )
 
-  // Focus 管理：打开时记录触发元素并聚焦弹窗内部；关闭或卸载时将焦点归还触发元素
+  // 叠层栈注册 + 引用计数滚动锁 + Focus 管理（打开入栈聚焦，关闭出栈释放并归还焦点）
   useEffect(() => {
     if (!open) return
 
     const previousActive =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const dialogEl = dialogRef.current
+    pushOpenModal(modalId)
+    acquireBodyScrollLock()
 
+    const dialogEl = dialogRef.current
     if (dialogEl) {
       const explicitTarget = initialFocusRef?.current
       if (explicitTarget && dialogEl.contains(explicitTarget)) {
@@ -121,18 +168,23 @@ export function Modal({
     }
 
     return () => {
-      if (previousActive && previousActive.isConnected) {
+      const wasTopmost = removeOpenModal(modalId)
+      releaseBodyScrollLock()
+      if (wasTopmost && previousActive && previousActive.isConnected) {
         previousActive.focus()
       }
     }
-  }, [open, initialFocusRef])
+  }, [open, modalId, initialFocusRef])
 
-  // 键盘事件：Esc 关闭 + Tab / Shift+Tab 焦点陷阱循环
+  // 键盘事件：仅栈顶 Modal 响应 Esc 关闭与 Tab / Shift+Tab 焦点陷阱循环
   useEffect(() => {
     if (!open) return
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isTopmostModal(modalId)) return
+
       if (event.key === 'Escape') {
+        event.stopImmediatePropagation()
         event.stopPropagation()
         setOpen(false)
         return
@@ -168,17 +220,7 @@ export function Modal({
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [open, setOpen])
-
-  // 阻止 body 滚动
-  useEffect(() => {
-    if (!open) return
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prevOverflow
-    }
-  }, [open])
+  }, [open, modalId, setOpen])
 
   // 点击遮罩层关闭
   const handleMaskClick = (e: React.MouseEvent<HTMLDivElement>) => {
